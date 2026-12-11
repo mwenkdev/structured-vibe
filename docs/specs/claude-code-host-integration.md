@@ -1,7 +1,7 @@
 # Specification: Claude Code Host Integration
 
 Bead: `sv-bj8` (spec task `sv-bj8.2`; probe evidence in `sv-bj8.1`)
-Status: revision 4 — review rounds 1 and 3 (R-01..R-17) and human rounds (H-01..H-08) addressed; approved by the human 2026-12-11; ready for sv-beads
+Status: revision 5 — review rounds 1, 3 and 4 (R-01..R-18) and human rounds (H-01..H-08) addressed; approved by the human 2026-12-11; ready for sv-beads
 Roadmap: `docs/ROADMAP.md` "Additional host integrations" (`sv-sc7`)
 
 ## Purpose
@@ -573,7 +573,18 @@ snapshots.
    rename the state file into place.
    - If host *k* fails, hosts before *k* are fully published, with tree and
      state matching.
-   - Host *k* keeps its previous snapshot, because `swapDir` restores it.
+   - What host *k* is left with depends on which step failed (R-18):
+     - If `swapDir` fails, host *k* keeps its previous snapshot, because
+       `swapDir` restores it.
+     - If `swapDir` reports that the previous snapshot could not be
+       restored, host *k* has no live swap unit. The previous tree survives
+       under `.retired-*`, and host *k*'s outcome names that path.
+     - If the state-file rename fails after a successful swap, host *k* has
+       the new tree with its older state file. That reads as stale, exactly
+       like the crash window below, and re-running sync repairs it. svibe
+       does not roll the swap back.
+
+     In every case host *k*'s outcome is `failed`.
    - Hosts after *k* are not attempted.
    - Sync exits non-zero and reports each host's outcome: published,
      failed, or not attempted.
@@ -683,8 +694,9 @@ for an undeclared host. Removal is always an explicit act.
 - Hooks never block, never fail a host session, and never inject text into
   model context (11.4, E2).
 - No host ever sees a snapshot whose tree and state file disagree, except
-  the stale-reading crash window that exists today. Failures before
-  publication change nothing for any host (D10, 13.5, 13.6).
+  the stale-reading window that exists today: a crash, or a failed
+  state-file rename, between a host's swap and its state rename (D10, R-18).
+  Failures before publication change nothing for any host (D10, 13.5, 13.6).
 - svibe never writes host-internal plugin state directly (D3, D12). The host
   files it edits are `~/.claude/settings.json` (only its own entries, D4) and
   the project `opencode.json` (only its own `skills.paths` entry, as today
@@ -919,3 +931,11 @@ and R-12 were applied as recommended, without objection.
 | R-17 architecture 2.5 not amended | Minor | Added to the amendment list |
 | H-04 machine-level removal | `svibe admin remove <host>` (D4) |
 | H-05 D10 algorithm doubted | Confirmed unsound: the rollback could not rename over a non-empty tree, rollback failure was undefined, a crash defeated it, and in-place loading made it visible. Replaced with locks on all hosts, all-or-nothing preconditions and staging, then per-host atomic publication. Per-host locks stay in place for compatibility with older svibe. |
+
+Round 4 (`sv-review` of bead `sv-bj8.3`, Opus 5.5, against revision 4). The
+bead-level findings were resolved in the bead's notes; the one finding that
+reached this spec is recorded here. Accepted by the human on 2026-12-11.
+
+| Finding | Severity | Resolution |
+|---|---|---|
+| R-18 D10 said host *k* always keeps its previous snapshot, but a state-rename failure leaves the new tree with an older state file | Major | D10 step 4 distinguishes swap failure, unrestorable swap, and state-rename failure, all reported `failed` with no rollback; the tree/state constraint allows the state-rename stale window |
