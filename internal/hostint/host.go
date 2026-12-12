@@ -7,9 +7,9 @@ import (
 
 // Host is the per-host plumbing svibe's commands share (multi-host spec D9).
 //
-// It covers exactly what the commands need from a host today. Deactivation,
-// "admin remove", and detection of undeclared registrations join it when
-// they are implemented (sv-bj8.6), not before.
+// It covers exactly what the commands need from a host today: the snapshot
+// layout, integration install/verify/remove, project registration and
+// deactivation, undeclared-registration detection, and status.
 type Host interface {
 	// Name is the host's manifest and command-line name, for example
 	// "opencode".
@@ -36,11 +36,24 @@ type Host interface {
 	InstallIntegration(configHome, home string) (path string, changed bool, d diag.Diagnostics)
 	// IntegrationInstalled reports whether the integration is present.
 	IntegrationInstalled(home string) bool
+	// RemoveIntegration deletes the svibe-owned machine-level integration
+	// and nothing else (D4). path is where it was expected; removed reports
+	// whether anything was deleted. A missing integration is a no-op success.
+	RemoveIntegration(home string) (path string, removed bool, d diag.Diagnostics)
 
 	// Register points the host at this project's snapshot. configPath is the
 	// host file that holds the registration, or "" when nothing was
 	// registered; changed reports whether this call modified it.
 	Register(projectRoot string) (configPath string, changed bool, d diag.Diagnostics)
+	// Deactivate removes this project's svibe registration from the host,
+	// leaving every other host setting alone (D12). It is idempotent. When
+	// the host side cannot be undone it returns a warning naming the exact
+	// manual steps, never an error: the manifest is the source of truth.
+	Deactivate(projectRoot string) (configPath string, changed bool, d diag.Diagnostics)
+	// HasRegistration reports whether the project's host configuration
+	// registers the svibe snapshot, declared or not. Status uses it to report
+	// undeclared registrations (D12 drift).
+	HasRegistration(projectRoot string) bool
 
 	// Status reports the host-specific facts status prints for a project.
 	Status(projectRoot, home string) Status

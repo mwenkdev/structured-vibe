@@ -84,7 +84,7 @@ var commands = []Command{
 	{Name: "sync", Summary: "publish the resolved skill snapshot for the host", Run: runSync},
 	{Name: "status", Summary: "report whether generated output is current", Run: runStatus},
 	{Name: "progress", Summary: "report subtree progress for a bead", Run: runProgress},
-	{Name: "admin", Summary: "install or update host integrations (setup, update)", Run: runAdmin},
+	{Name: "admin", Summary: "install, update, or remove host integrations (setup, update, remove)", Run: runAdmin},
 	{Name: "version", Summary: "print the svibe version", Run: runVersion},
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
+	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
 	"github.com/mwenkdev/structured-vibe/internal/sync"
@@ -247,11 +248,42 @@ func runStatus(e *Env, args []string) error {
 		res.Registered = &registered
 	}
 
+	d.Extend(undeclaredDrift(p.env.ProjectRoot, p.env.ConfigHome, p.harnesses))
+
 	// Staleness is informational state, not command failure.
 	if !out.Emit(!d.HasErrors(), d, res) {
 		return Failure
 	}
 	return nil
+}
+
+// undeclaredDrift warns about a host this project does not declare but that
+// still has a registration or a published snapshot here (D12). Status only
+// reports it; removal is always the explicit "svibe init --remove-harness".
+// A snapshot root holding only a lock file is not drift (R-11).
+func undeclaredDrift(projectRoot, configHome string, effective []string) diag.Diagnostics {
+	var d diag.Diagnostics
+	if projectRoot == "" {
+		return d
+	}
+	for _, h := range hostint.Known() {
+		if contains(effective, h.Name()) {
+			continue
+		}
+		fix := fmt.Sprintf("run \"svibe init --remove-harness %s\"", h.Name())
+		if h.HasRegistration(projectRoot) {
+			d.Warnf("status.undeclared-registration", projectRoot,
+				"this repository registers the %s snapshot, but %s is not a declared "+
+					"harness; %s to deactivate it", h.Name(), h.Name(), fix)
+		}
+		root := h.SnapshotRoot(projectRoot, configHome)
+		if sync.Published(root, h.SwapUnit()) {
+			d.Warnf("status.undeclared-snapshot", filepath.Join(root, h.SwapUnit()),
+				"a published %s snapshot remains, but %s is not a declared harness; %s "+
+					"to remove it", h.Name(), h.Name(), fix)
+		}
+	}
+	return d
 }
 
 // snapshotInfo is the classification of one published snapshot.

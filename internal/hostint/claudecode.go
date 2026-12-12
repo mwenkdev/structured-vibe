@@ -197,6 +197,20 @@ func (ClaudeCode) IntegrationInstalled(string) bool { return false }
 // sv-bj8.9; until then nothing is registered.
 func (ClaudeCode) Register(string) (string, bool, diag.Diagnostics) { return "", false, nil }
 
+// RemoveIntegration implements Host. There is no Claude Code integration to
+// remove until its hooks exist (sv-bj8.11).
+func (ClaudeCode) RemoveIntegration(string) (string, bool, diag.Diagnostics) {
+	return "", false, nil
+}
+
+// Deactivate implements Host. Nothing is registered until sv-bj8.9, so there
+// is nothing to undo.
+func (ClaudeCode) Deactivate(string) (string, bool, diag.Diagnostics) { return "", false, nil }
+
+// HasRegistration implements Host. Detection of a svibe-owned marketplace in
+// .claude/settings.local.json arrives with sv-bj8.9.
+func (ClaudeCode) HasRegistration(string) bool { return false }
+
 // Status implements Host. Integration and registration warnings arrive with
 // sv-bj8.11 and sv-bj8.9.
 func (ClaudeCode) Status(string, string) Status { return Status{} }

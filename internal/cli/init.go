@@ -13,6 +13,7 @@ import (
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/pack"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
+	"github.com/mwenkdev/structured-vibe/internal/sync"
 )
 
 // initialVersion is the starting version for a new project pack.
@@ -38,6 +39,19 @@ type initResult struct {
 	Migrated bool `json:"migrated"`
 	// HarnessesChanged reports that this run edited the harnesses: line.
 	HarnessesChanged bool `json:"harnesses_changed"`
+	// Deactivated holds one entry per --remove-harness name (D12).
+	Deactivated []initDeactivation `json:"deactivated"`
+}
+
+// initDeactivation is what --remove-harness undid for one harness (D12).
+type initDeactivation struct {
+	Name string `json:"name"`
+	// Unregistered reports that this run removed the project registration.
+	Unregistered bool `json:"unregistered"`
+	// ConfigPath is the host file holding the registration, when known.
+	ConfigPath string `json:"config_path,omitempty"`
+	// SnapshotRemoved reports that this run deleted the published snapshot.
+	SnapshotRemoved bool `json:"snapshot_removed"`
 }
 
 // initHarness is one declared harness's registration result.
@@ -52,6 +66,7 @@ func (r *initResult) PrintHuman(w io.Writer) {
 	if r.AlreadyDone {
 		fmt.Fprintf(w, "project pack already exists at %s\n", r.PackDir)
 		r.printHarnessChange(w)
+		r.printDeactivated(w)
 		return
 	}
 	fmt.Fprintf(w, "initialized project pack %q (%s)\n", r.PackName, r.Version)
@@ -60,6 +75,7 @@ func (r *initResult) PrintHuman(w io.Writer) {
 		fmt.Fprintf(w, "  created %s\n", c)
 	}
 	r.printHarnessChange(w)
+	r.printDeactivated(w)
 	for _, h := range r.Harnesses {
 		if !h.Registered {
 			continue
@@ -90,6 +106,23 @@ func (r *initResult) printHarnessChange(w io.Writer) {
 		fmt.Fprintln(w, "  removed the harnesses: line; no harness is configured")
 	case r.HarnessesChanged:
 		fmt.Fprintf(w, "  set %s\n", pack.HarnessesLine(r.DeclaredHarnesses))
+	}
+}
+
+// printDeactivated reports what --remove-harness undid.
+func (r *initResult) printDeactivated(w io.Writer) {
+	for _, x := range r.Deactivated {
+		switch {
+		case x.Unregistered && x.SnapshotRemoved:
+			fmt.Fprintf(w, "  deactivated %s: removed its registration (%s) and published snapshot\n",
+				x.Name, x.ConfigPath)
+		case x.Unregistered:
+			fmt.Fprintf(w, "  deactivated %s: removed its registration (%s)\n", x.Name, x.ConfigPath)
+		case x.SnapshotRemoved:
+			fmt.Fprintf(w, "  deactivated %s: removed its published snapshot\n", x.Name)
+		default:
+			fmt.Fprintf(w, "  %s: nothing to deactivate\n", x.Name)
+		}
 	}
 }
 
@@ -159,6 +192,7 @@ func runInit(e *Env, args []string) error {
 		PackDir:     packDir,
 		PackName:    packName,
 		Version:     initialVersion,
+		Deactivated: []initDeactivation{},
 	}
 
 	if _, err := os.Stat(manifestPath); err == nil {
@@ -166,6 +200,9 @@ func runInit(e *Env, args []string) error {
 		declared, hd := manageHarnesses(e, root, manifestPath, adds, removes, res)
 		d.Extend(hd)
 		res.DeclaredHarnesses = nonNil(declared)
+		if !hd.HasErrors() {
+			deactivateHosts(root, removes, res, &d)
+		}
 		// Re-running init on an existing pack still repairs host registration,
 		// which is how a user recovers after editing opencode.json by hand.
 		// It registers only the declared harnesses.
@@ -210,6 +247,9 @@ func runInit(e *Env, args []string) error {
 	declared, hd := manageHarnesses(e, root, manifestPath, adds, removes, res)
 	d.Extend(hd)
 	res.DeclaredHarnesses = nonNil(declared)
+	if !hd.HasErrors() {
+		deactivateHosts(root, removes, res, &d)
+	}
 
 	// Point each declared host at the generated snapshot; undeclared hosts
 	// are not touched, so a project without OpenCode gets no opencode.json.
@@ -252,6 +292,34 @@ func registerHosts(e *Env, root string, declared []string, res *initResult,
 		}
 	}
 	return hosts
+}
+
+// deactivateHosts undoes each removed harness in this repository (D12): the
+// host-side registration, then the published snapshot under the host's sync
+// lock. It runs after the manifest edit, whose legacy migration must still
+// see the evidence that deactivation removes, and only when that edit
+// succeeded, because the manifest is the source of truth. It works for a
+// harness that is no longer declared, which is the cleanup path after a hand
+// edit. A host-side failure is a warning from the host; the snapshot is still
+// removed.
+func deactivateHosts(root string, removes []string, res *initResult, d *diag.Diagnostics) {
+	configHome, _ := paths.ConfigHome()
+	for _, name := range removes {
+		h, ok := hostint.Lookup(name)
+		if !ok {
+			d.Errorf("harness.no-host", "", "internal error: harness %q has no host implementation", name)
+			continue
+		}
+		cfgPath, unregistered, hd := h.Deactivate(root)
+		d.Extend(hd)
+		removed, sd := sync.RemoveSnapshot(h.SnapshotRoot(root, configHome), h.SwapUnit())
+		d.Extend(sd)
+		x := initDeactivation{Name: name, Unregistered: unregistered, SnapshotRemoved: removed}
+		if unregistered {
+			x.ConfigPath = cfgPath
+		}
+		res.Deactivated = append(res.Deactivated, x)
+	}
 }
 
 func nonNil(list []string) []string {

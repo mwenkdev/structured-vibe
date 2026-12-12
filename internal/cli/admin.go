@@ -40,9 +40,15 @@ type adminTargetInfo struct {
 	// Skipped reports that the target was not installed, so update left it
 	// alone rather than installing it implicitly.
 	Skipped bool `json:"skipped"`
+	// Removed reports that remove deleted the integration.
+	Removed bool `json:"removed"`
 }
 
 func (r *adminResult) PrintHuman(w io.Writer) {
+	if r.Action == "remove" {
+		r.printRemove(w)
+		return
+	}
 	for _, t := range r.Targets {
 		switch {
 		case t.Skipped:
@@ -59,9 +65,26 @@ func (r *adminResult) PrintHuman(w io.Writer) {
 	}
 }
 
+// printRemove reports admin remove, stating its machine-wide effect (D4).
+func (r *adminResult) printRemove(w io.Writer) {
+	for _, t := range r.Targets {
+		if t.Removed {
+			fmt.Fprintf(w, "%s: removed %s\n", t.Host, t.Path)
+		} else {
+			fmt.Fprintf(w, "%s: not installed, nothing to remove\n", t.Host)
+		}
+	}
+	for _, t := range r.Targets {
+		fmt.Fprintf(w, "\nRemoval is machine-wide: every repository on this machine loses %s "+
+			"capability warnings until \"svibe admin setup %s\" is run again. Project "+
+			"registrations and snapshots are untouched; use \"svibe init --remove-harness %s\" "+
+			"in a repository to deactivate it there.\n", t.Host, t.Host, t.Host)
+	}
+}
+
 func runAdmin(e *Env, args []string) error {
 	if len(args) == 0 {
-		fmt.Fprintln(e.Stderr, "svibe: admin requires a subcommand: setup or update")
+		fmt.Fprintln(e.Stderr, "svibe: admin requires a subcommand: setup, update, or remove")
 		return &ExitError{Code: 2}
 	}
 
@@ -70,6 +93,8 @@ func runAdmin(e *Env, args []string) error {
 		return runAdminSetup(e, args[1:])
 	case "update":
 		return runAdminUpdate(e, args[1:])
+	case "remove":
+		return runAdminRemove(e, args[1:])
 	default:
 		fmt.Fprintf(e.Stderr, "svibe: unknown admin subcommand %q\n", args[0])
 		return &ExitError{Code: 2}
@@ -159,6 +184,53 @@ func runAdminUpdate(e *Env, args []string) error {
 		}
 		info, hd := installHost(host, configHome, home)
 		d.Extend(hd)
+		res.Targets = append(res.Targets, info)
+	}
+
+	if !out.Emit(!d.HasErrors(), d, res) {
+		return Failure
+	}
+	return nil
+}
+
+// runAdminRemove deletes host integrations (D4). A target is required, like
+// setup. It removes only the svibe-owned machine-level integration and never
+// touches a project's registration or snapshot (that is init
+// --remove-harness, D12). Removing what is not installed is a no-op success.
+func runAdminRemove(e *Env, args []string) error {
+	fs := newFlagSet("admin remove", e.Stderr)
+	asJSON := fs.Bool("json", false, "emit machine-readable JSON on stdout")
+
+	rest, err := parseMixed(fs, args)
+	if err != nil {
+		return &ExitError{Code: 2}
+	}
+
+	out := cliout.New(e.Stdout, e.Stderr, *asJSON)
+	d := e.baseDiags()
+
+	if len(rest) == 0 {
+		fmt.Fprintf(e.Stderr, "svibe: admin remove requires a target host: %v\n", hostTargets())
+		return &ExitError{Code: 2}
+	}
+	targets, terr := resolveTargets(rest, true)
+	if terr != nil {
+		fmt.Fprintln(e.Stderr, "svibe:", terr)
+		return &ExitError{Code: 2}
+	}
+
+	res := &adminResult{Action: "remove", Version: buildinfo.Version}
+	home := homeDir()
+
+	for _, host := range targets {
+		info := adminTargetInfo{Host: host}
+		h, _ := hostint.Lookup(host)
+		path, removed, rd := h.RemoveIntegration(home)
+		d.Extend(rd)
+		info.Path = path
+		info.Removed = removed
+		info.Changed = removed
+		info.Installed = rd.HasErrors() && h.IntegrationInstalled(home)
 		res.Targets = append(res.Targets, info)
 	}
 

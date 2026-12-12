@@ -66,6 +66,21 @@ func (fakeHost) Register(projectRoot string) (string, bool, diag.Diagnostics) {
 	return p, true, d
 }
 
+func (fakeHost) RemoveIntegration(string) (string, bool, diag.Diagnostics) {
+	return "", false, nil
+}
+
+func (fakeHost) Deactivate(projectRoot string) (string, bool, diag.Diagnostics) {
+	p := filepath.Join(projectRoot, "fake-registration")
+	err := os.Remove(p)
+	return p, err == nil, nil
+}
+
+func (fakeHost) HasRegistration(projectRoot string) bool {
+	_, err := os.Stat(filepath.Join(projectRoot, "fake-registration"))
+	return err == nil
+}
+
 func (fakeHost) Status(string, string) hostint.Status {
 	var st hostint.Status
 	st.Diagnostics.Warnf("fake.status", "", "fake host status line")

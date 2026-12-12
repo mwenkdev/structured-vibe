@@ -11,11 +11,13 @@ package hostint
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/mwenkdev/structured-vibe/internal/atomicfile"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
 	"github.com/mwenkdev/structured-vibe/internal/sync"
@@ -74,6 +76,46 @@ func (OpenCode) IntegrationInstalled(home string) bool {
 	}
 	info, err := os.Stat(InstalledPluginPath(home))
 	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+// RemoveIntegration implements Host: it deletes the installed svibe.js
+// plugin file and nothing else (D4).
+func (OpenCode) RemoveIntegration(home string) (string, bool, diag.Diagnostics) {
+	var d diag.Diagnostics
+	if home == "" {
+		d.Errorf("hostint.no-home", "", "cannot determine the home directory")
+		return "", false, d
+	}
+	path := InstalledPluginPath(home)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return path, false, d
+	}
+	if err == nil && info.IsDir() {
+		d.Errorf("hostint.remove", path,
+			"expected the svibe plugin file but found a directory; remove it by hand")
+		return path, false, d
+	}
+	if err == nil {
+		err = os.Remove(path)
+	}
+	if err != nil {
+		d.Errorf("hostint.remove", path, "cannot remove the OpenCode integration: %v", err)
+		return path, false, d
+	}
+	return path, true, d
+}
+
+// Deactivate implements Host by removing the snapshot from skills.paths.
+func (OpenCode) Deactivate(projectRoot string) (string, bool, diag.Diagnostics) {
+	cfgPath, _ := FindProjectConfig(projectRoot)
+	changed, d := UnregisterSnapshotPath(projectRoot)
+	return cfgPath, changed, d
+}
+
+// HasRegistration implements Host.
+func (OpenCode) HasRegistration(projectRoot string) bool {
+	return projectRoot != "" && snapshotRegistered(projectRoot)
 }
 
 // Register implements Host by listing the snapshot in skills.paths.
@@ -361,6 +403,73 @@ func RegisterSnapshotPath(projectRoot string) (changed bool, d diag.Diagnostics)
 
 	if err := os.WriteFile(path, out, 0o644); err != nil {
 		d.Errorf("hostint.config.write", path, "cannot write project config: %v", err)
+		return false, d
+	}
+	return true, d
+}
+
+// UnregisterSnapshotPath removes the generated snapshot from the project
+// config's skills.paths: the inverse of RegisterSnapshotPath (D12).
+//
+// Every other entry and key is preserved. If removing the entry empties
+// skills.paths, the key is deleted rather than left as an empty array,
+// because the host replaces the array at this scope and an empty one would
+// hide the user's global entries; an emptied skills object is deleted too.
+// A config svibe cannot read or parse is left untouched and reported as a
+// warning with the manual step, since the harness is removed from the
+// manifest regardless. Nothing to remove is a no-op success.
+func UnregisterSnapshotPath(projectRoot string) (changed bool, d diag.Diagnostics) {
+	path, exists := FindProjectConfig(projectRoot)
+	want := paths.OpenCodeSkillsRelPath
+	if !exists {
+		return false, d
+	}
+
+	manual := fmt.Sprintf("remove %q from skills.paths in %s by hand", want, path)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		d.Warnf("hostint.config.unreadable", path, "cannot read project config: %v; %s", err, manual)
+		return false, d
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return false, d
+	}
+	cfg := map[string]any{}
+	if err := json.Unmarshal(stripJSONComments(raw), &cfg); err != nil {
+		d.Warnf("hostint.config.invalid", path,
+			"cannot parse project config as JSON: %v; %s", err, manual)
+		return false, d
+	}
+
+	skills, _ := cfg["skills"].(map[string]any)
+	list, _ := skills["paths"].([]any)
+	var kept []any
+	for _, item := range list {
+		if s, ok := item.(string); ok && s == want {
+			changed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !changed {
+		return false, d
+	}
+
+	if len(kept) > 0 {
+		skills["paths"] = kept
+	} else {
+		delete(skills, "paths")
+		if len(skills) == 0 {
+			delete(cfg, "skills")
+		}
+	}
+
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err == nil {
+		err = atomicfile.Write(path, append(out, '\n'))
+	}
+	if err != nil {
+		d.Warnf("hostint.config.write", path, "cannot update project config: %v; %s", err, manual)
 		return false, d
 	}
 	return true, d

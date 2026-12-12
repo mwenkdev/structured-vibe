@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
+	"github.com/mwenkdev/structured-vibe/internal/atomicfile"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/pack"
@@ -64,8 +64,8 @@ func (e *Env) lookPath(file string) (string, error) {
 //  3. No flags and still no line: detect opencode, then claude, on PATH, or
 //     warn that none was found.
 //
-// Only the harnesses: line is ever edited (R-10). Host-side deactivation of
-// a removed harness belongs to the host (sv-bj8.6, sv-bj8.9).
+// Only the harnesses: line is ever edited (R-10). Deactivating a removed
+// harness is deactivateHosts' job, after this edit.
 func manageHarnesses(e *Env, root, manifestPath string, adds, removes []string,
 	res *initResult) ([]string, diag.Diagnostics) {
 	var d diag.Diagnostics
@@ -142,7 +142,7 @@ func manageHarnesses(e *Env, root, manifestPath string, adds, removes []string,
 
 	updated, err := field.WithHarnesses(raw, values)
 	if err == nil {
-		err = writeFileAtomic(manifestPath, updated)
+		err = atomicfile.Write(manifestPath, updated)
 	}
 	if err != nil {
 		d.Errorf("init.manifest", manifestPath, "cannot update the harnesses: line: %v", err)
@@ -151,33 +151,6 @@ func manageHarnesses(e *Env, root, manifestPath string, adds, removes []string,
 	}
 	res.HarnessesChanged = true
 	return values, d
-}
-
-// writeFileAtomic replaces path through a temporary file and rename, keeping
-// the existing file mode.
-func writeFileAtomic(path string, data []byte) error {
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(name, mode); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
 }
 
 func contains(list []string, s string) bool {

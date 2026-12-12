@@ -94,6 +94,7 @@ svibe progress <bead-id>       report execution progress for a bead subtree
 svibe advise --skill --model   compare a skill's capability recommendation to a model
 svibe admin setup opencode     install the host integration
 svibe admin update             update installed host integrations
+svibe admin remove opencode    remove the host integration from this machine
 svibe version                  print the svibe version
 ```
 

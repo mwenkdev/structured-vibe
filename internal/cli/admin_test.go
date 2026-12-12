@@ -9,6 +9,7 @@ import (
 
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/managed"
+	"github.com/mwenkdev/structured-vibe/internal/paths"
 )
 
 const pluginBody = "export default async () => ({})\n"
@@ -223,7 +224,7 @@ func TestAdminRequiresSubcommand(t *testing.T) {
 	if got.err == nil {
 		t.Fatal("expected admin to require a subcommand")
 	}
-	if !strings.Contains(got.stderr, "setup or update") {
+	if !strings.Contains(got.stderr, "setup, update, or remove") {
 		t.Errorf("stderr = %q", got.stderr)
 	}
 }
@@ -232,5 +233,100 @@ func TestAdminRejectsUnknownSubcommand(t *testing.T) {
 	got := runCLI(t, t.TempDir(), t.TempDir(), "admin", "reinstall")
 	if got.err == nil {
 		t.Fatal("expected an unknown subcommand to fail")
+	}
+}
+
+// --- admin remove (multi-host spec D4) ---------------------------------------
+
+func TestAdminRemoveDeletesOnlyThePlugin(t *testing.T) {
+	configHome := t.TempDir()
+	m := newRelease(t, configHome)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	runCLIWithManifest(t, configHome, t.TempDir(), m, "admin", "setup", "opencode")
+	other := filepath.Join(hostint.UserPluginDir(home), "other.js")
+	if err := os.WriteFile(other, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A project registration and snapshot that removal must not touch.
+	repo := newHarnessRepo(t)
+	writeOpenCodeRegistration(t, repo)
+	snap := filepath.Join(paths.OpenCodeSnapshotDir(repo), "skills")
+	if err := os.MkdirAll(snap, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgBefore := readFile(t, filepath.Join(repo, "opencode.json"))
+
+	got := runCLIWithManifest(t, configHome, repo, m, "admin", "remove", "opencode", "--json")
+	if got.err != nil {
+		t.Fatalf("remove failed: %v\n%s", got.err, got.stderr)
+	}
+	res := adminResultOf(t, got.stdout)
+	if res.Action != "remove" || len(res.Targets) != 1 || !res.Targets[0].Removed ||
+		res.Targets[0].Installed || res.Targets[0].Path != hostint.InstalledPluginPath(home) {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, err := os.Stat(hostint.InstalledPluginPath(home)); !os.IsNotExist(err) {
+		t.Error("svibe.js still installed")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another plugin was removed: %v", err)
+	}
+	if readFile(t, filepath.Join(repo, "opencode.json")) != cfgBefore {
+		t.Error("admin remove touched a project registration")
+	}
+	if _, err := os.Stat(snap); err != nil {
+		t.Errorf("admin remove touched a project snapshot: %v", err)
+	}
+
+	// Removed integrations are not reinstalled by a bare update.
+	up := adminResultOf(t, runCLIWithManifest(t, configHome, t.TempDir(), m,
+		"admin", "update", "--json").stdout)
+	if !up.Targets[0].Skipped {
+		t.Errorf("update after remove should skip, got %+v", up.Targets[0])
+	}
+	if _, err := os.Stat(hostint.InstalledPluginPath(home)); !os.IsNotExist(err) {
+		t.Error("update reinstalled a removed integration")
+	}
+}
+
+func TestAdminRemoveIsANoOpWhenNotInstalled(t *testing.T) {
+	configHome := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	got := runCLI(t, configHome, t.TempDir(), "admin", "remove", "opencode", "--json")
+	if got.err != nil {
+		t.Fatalf("remove of an absent integration should succeed: %v\n%s", got.err, got.stderr)
+	}
+	if res := adminResultOf(t, got.stdout); res.Targets[0].Removed || res.Targets[0].Changed {
+		t.Errorf("nothing should be reported removed: %+v", res.Targets[0])
+	}
+}
+
+func TestAdminRemoveStatesMachineWideEffect(t *testing.T) {
+	configHome := t.TempDir()
+	m := newRelease(t, configHome)
+	t.Setenv("HOME", t.TempDir())
+	runCLIWithManifest(t, configHome, t.TempDir(), m, "admin", "setup", "opencode")
+
+	got := runCLIWithManifest(t, configHome, t.TempDir(), m, "admin", "remove", "opencode")
+	if got.err != nil {
+		t.Fatalf("remove failed: %v\n%s", got.err, got.stderr)
+	}
+	for _, want := range []string{"opencode: removed", "machine-wide", "svibe admin setup opencode"} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("output lacks %q:\n%s", want, got.stdout)
+		}
+	}
+}
+
+func TestAdminRemoveRequiresAKnownTarget(t *testing.T) {
+	for _, args := range [][]string{{"admin", "remove"}, {"admin", "remove", "nonsense"}} {
+		got := runCLI(t, t.TempDir(), t.TempDir(), args...)
+		if exit, ok := got.err.(*ExitError); !ok || exit.Code != 2 {
+			t.Errorf("%v: want usage error, got %v", args, got.err)
+		}
 	}
 }
