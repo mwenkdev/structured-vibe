@@ -438,7 +438,7 @@ func TestModifiedManagedFileWarnsInEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runCLIWithManifest(t, configHome, newRepo(t), m, "resolve", "--json")
+	got := runCLIWithManifest(t, configHome, newHarnessRepo(t), m, "resolve", "--json")
 	if got.err != nil {
 		t.Fatalf("a modified managed file must not fail the command: %v", got.err)
 	}
@@ -486,7 +486,7 @@ func TestExtraCoreSkillDirectoryNotDiscovered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runCLIWithManifest(t, configHome, newRepo(t), m, "resolve", "--json")
+	got := runCLIWithManifest(t, configHome, newHarnessRepo(t), m, "resolve", "--json")
 	if got.err != nil {
 		t.Fatalf("resolve failed: %v\n%s", got.err, got.stderr)
 	}

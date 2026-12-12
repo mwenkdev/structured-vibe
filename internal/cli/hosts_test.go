@@ -125,8 +125,10 @@ func TestProjectCommandsIterateHosts(t *testing.T) {
 	if !strings.Contains(got.stderr, "fake.status") {
 		t.Errorf("status did not consult the fake host:\n%s", got.stderr)
 	}
-	if !strings.Contains(got.stdout, "snapshot:    current") {
-		t.Errorf("OpenCode status lines changed:\n%s", got.stdout)
+	// A project with a harness besides OpenCode gets one block per harness
+	// (D11).
+	if !strings.Contains(got.stdout, "harness:     opencode\n  snapshot:  current") {
+		t.Errorf("OpenCode harness block missing or not current:\n%s", got.stdout)
 	}
 }
 

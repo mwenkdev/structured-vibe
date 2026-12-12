@@ -14,6 +14,8 @@ type plan struct {
 	env         *env.Environment
 	resolution  *resolve.Resolution
 	fingerprint string
+	// harnesses are the project's effective harnesses (D1).
+	harnesses []string
 }
 
 // buildPlan resolves the environment and computes the input fingerprint.
@@ -23,6 +25,12 @@ func buildPlan(e *Env) (*plan, diag.Diagnostics) {
 	environment, ed := env.LoadWithOptions(e.cwd(), env.Options{Manifest: e.manifest()})
 	d.Extend(ed)
 	if environment == nil || d.HasErrors() {
+		return nil, d
+	}
+
+	harnesses, hd := effectiveHarnesses(environment, harnessRequiredWarnMigration)
+	d.Extend(hd)
+	if hd.HasErrors() {
 		return nil, d
 	}
 
@@ -48,6 +56,7 @@ func buildPlan(e *Env) (*plan, diag.Diagnostics) {
 		env:         environment,
 		resolution:  resolution,
 		fingerprint: fp,
+		harnesses:   harnesses,
 	}, d
 }
 

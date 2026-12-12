@@ -44,7 +44,25 @@ type Manifest struct {
 	// Source is optional and informational only in v1. It does not trigger
 	// installation, cloning, update checks, or network access.
 	Source string `yaml:"source,omitempty" json:"source,omitempty"`
+	// Harnesses lists the hosts a project publishes to (multi-host spec D1).
+	// It is valid only in the project pack. It is parsed from the YAML node
+	// rather than by field decoding, so a malformed value gets a precise
+	// diagnostic instead of a generic YAML error.
+	Harnesses []string `yaml:"-" json:"harnesses,omitempty"`
+	// harnessesDeclared records that the field is present, which is distinct
+	// from an absent field: only absence falls back to legacy detection.
+	harnessesDeclared bool
 }
+
+// HarnessesDeclared reports whether the manifest has a harnesses: field.
+func (m Manifest) HarnessesDeclared() bool { return m.harnessesDeclared }
+
+// KnownHarnesses are the valid harnesses: entries, in canonical order.
+//
+// This is the manifest vocabulary, not the set of hosts this build
+// implements: a valid harness with no host implementation is reported by the
+// commands that act on it (harness.unsupported).
+var KnownHarnesses = []string{"opencode", "claude-code"}
 
 // Pack is a loaded pack and its skills.
 type Pack struct {
@@ -107,6 +125,8 @@ func LoadWithOptions(root string, sc scope.Scope, opts Options) (*Pack, diag.Dia
 			"pack version %q is not valid SemVer", m.Version)
 	}
 
+	m.Harnesses, m.harnessesDeclared = parseHarnesses(raw, sc, manifestPath, &d)
+
 	p := &Pack{Manifest: m, Root: root, Scope: sc}
 
 	skills, skillDiags := loadSkills(root, opts)
@@ -117,6 +137,88 @@ func LoadWithOptions(root string, sc scope.Scope, opts Options) (*Pack, diag.Dia
 		return nil, d
 	}
 	return p, d
+}
+
+// parseHarnesses reads and validates the optional harnesses: field.
+//
+// Rules (D1): the field is valid only in the project pack; it must be a
+// non-empty list of known, distinct harness names. An empty list is an error
+// so that removing the line is the only way to express "no harness".
+func parseHarnesses(raw []byte, sc scope.Scope, path string, d *diag.Diagnostics) ([]string, bool) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) == 0 {
+		return nil, false
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, false
+	}
+
+	var val *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "harnesses" {
+			val = root.Content[i+1]
+			break
+		}
+	}
+	if val == nil {
+		return nil, false
+	}
+
+	if sc != scope.Project {
+		d.Errorf("pack.harnesses.scope", path,
+			"harnesses: is valid only in the project pack manifest, not in a %s pack; "+
+				"remove it", sc)
+	}
+
+	valid := strings.Join(KnownHarnesses, ", ")
+	switch {
+	case val.Kind == yaml.ScalarNode && val.Tag == "!!null":
+		d.Errorf("pack.harnesses.empty", path,
+			"harnesses: must list at least one harness; to configure no harness, remove the line")
+		return nil, true
+	case val.Kind != yaml.SequenceNode:
+		d.Errorf("pack.harnesses.invalid", path,
+			"harnesses: must be a list, for example \"harnesses: [opencode]\"; valid harnesses: %s",
+			valid)
+		return nil, true
+	case len(val.Content) == 0:
+		d.Errorf("pack.harnesses.empty", path,
+			"harnesses: must list at least one harness; to configure no harness, remove the line")
+		return nil, true
+	}
+
+	var out []string
+	seen := map[string]bool{}
+	for _, item := range val.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag == "!!null" {
+			d.Errorf("pack.harnesses.invalid", path,
+				"harnesses: entries must be harness names; valid harnesses: %s", valid)
+			continue
+		}
+		name := item.Value
+		switch {
+		case !knownHarness(name):
+			d.Errorf("pack.harnesses.unknown", path,
+				"unknown harness %q; valid harnesses: %s", name, valid)
+		case seen[name]:
+			d.Errorf("pack.harnesses.duplicate", path,
+				"harness %q is listed more than once", name)
+		default:
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out, true
+}
+
+func knownHarness(name string) bool {
+	for _, h := range KnownHarnesses {
+		if h == name {
+			return true
+		}
+	}
+	return false
 }
 
 // loadSkills reads immediate child directories of skills/ that contain a

@@ -137,13 +137,11 @@ func TestStatusMissingBeforeSync(t *testing.T) {
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
 
+	// A Git repository with no harness and no OpenCode evidence has nothing
+	// to report on (H-08). TestStatusMissingWithDeclaredHarness covers the
+	// missing state for a configured project.
 	got := runHost(t, configHome, repo, m, "status", "--json")
-	if got.err != nil {
-		t.Fatalf("status: %v\n%s", got.err, got.stderr)
-	}
-	if state := statusState(t, got.stdout); state != stateMissing {
-		t.Errorf("state = %q, want %q", state, stateMissing)
-	}
+	expectNoneConfigured(t, "status", got)
 }
 
 func TestStatusCurrentAfterSync(t *testing.T) {
@@ -285,16 +283,12 @@ func TestStatusWarnsWhenSnapshotNotRegistered(t *testing.T) {
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
 
-	// Sync without init, so nothing registers the path.
-	runHost(t, configHome, repo, m, "sync")
-
-	got := runHost(t, configHome, repo, m, "status", "--json")
-	if got.err != nil {
-		t.Fatalf("status: %v", got.err)
-	}
-	if !strings.Contains(got.stderr, "status.not-registered") {
-		t.Errorf("expected a not-registered warning, stderr = %q", got.stderr)
-	}
+	// Sync without init, so nothing registers the path. With no harness and
+	// no evidence both commands now refuse (H-08).
+	// TestStatusWarnsWhenDeclaredSnapshotNotRegistered covers the warning
+	// for a configured project.
+	expectNoneConfigured(t, "sync", runHost(t, configHome, repo, m, "sync"))
+	expectNoneConfigured(t, "status", runHost(t, configHome, repo, m, "status", "--json"))
 }
 
 func TestSyncRejectsPositionalArguments(t *testing.T) {
@@ -330,26 +324,23 @@ func TestSyncBeforeInitDoesNotBreakLaterCommands(t *testing.T) {
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
 
-	if got := runHost(t, configHome, repo, m, "sync"); got.err != nil {
-		t.Fatalf("sync before init failed: %v\n%s", got.err, got.stderr)
-	}
-
-	// The directory now exists but contains no manifest.
-	packDir := filepath.Join(repo, paths.ProjectDirName)
-	if _, err := os.Stat(packDir); err != nil {
-		t.Fatalf("expected %s to exist after sync: %v", packDir, err)
-	}
+	// With no harness and no evidence, sync before init now refuses (H-08)
+	// rather than publishing an implicit OpenCode snapshot.
+	expectNoneConfigured(t, "sync", runHost(t, configHome, repo, m, "sync"))
 
 	for _, cmd := range []string{"resolve", "validate", "status", "sync"} {
-		got := runHost(t, configHome, repo, m, cmd)
-		if got.err != nil {
-			t.Errorf("%s failed after sync-before-init: %v\n%s", cmd, got.err, got.stderr)
-		}
+		expectNoneConfigured(t, cmd, runHost(t, configHome, repo, m, cmd))
 	}
 
-	// init must still work afterwards.
+	// init must still work afterwards, and the commands work once it has
+	// configured the project.
 	if got := runHost(t, configHome, repo, m, "init"); got.err != nil {
 		t.Errorf("init after sync failed: %v\n%s", got.err, got.stderr)
+	}
+	for _, cmd := range []string{"resolve", "validate", "status", "sync"} {
+		if got := runHost(t, configHome, repo, m, cmd); got.err != nil {
+			t.Errorf("%s failed after init: %v\n%s", cmd, got.err, got.stderr)
+		}
 	}
 }
 
@@ -363,9 +354,11 @@ func TestEmptyProjectDirIsNotAPack(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// With no harness the command fails, but on the harness rule, not on
+	// a missing pack manifest: the directory is still not a pack.
 	got := runHost(t, configHome, repo, m, "resolve", "--json")
-	if got.err != nil {
-		t.Fatalf("a manifest-less .structured-vibe must not be treated as a pack: %v\n%s",
-			got.err, got.stderr)
+	expectNoneConfigured(t, "resolve", got)
+	if strings.Contains(got.stderr, "pack.manifest.missing") {
+		t.Errorf("a manifest-less .structured-vibe was treated as a pack:\n%s", got.stderr)
 	}
 }

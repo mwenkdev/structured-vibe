@@ -1624,12 +1624,11 @@ func TestProgressFailsWhenBDAbsent(t *testing.T) {
 		t.Errorf("stderr does not name bd: %q", errw.String())
 	}
 
+	// This repository has no harness, so status and resolve now fail on the
+	// harness rule (H-08). What this pins is that they never fail on bd:
+	// expectNoneConfigured requires that to be their only error.
 	for _, cmd := range []string{"status", "resolve"} {
-		got := runCLI(t, configHome, repo, cmd)
-		if got.err != nil {
-			t.Errorf("svibe %s must still succeed with bd absent: %v\n%s",
-				cmd, got.err, got.stderr)
-		}
+		expectNoneConfigured(t, cmd, runCLI(t, configHome, repo, cmd))
 	}
 }
 

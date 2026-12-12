@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
@@ -11,22 +12,73 @@ import (
 )
 
 type syncResult struct {
-	SnapshotRoot string `json:"snapshot_root"`
-	SkillsDir    string `json:"skills_dir"`
+	// The OpenCode-specific fields are omitted when OpenCode is not an
+	// effective harness (D11, R-16); consumers read Harnesses instead.
+	SnapshotRoot string `json:"snapshot_root,omitempty"`
+	SkillsDir    string `json:"skills_dir,omitempty"`
 	SkillCount   int    `json:"skill_count"`
 	Fingerprint  string `json:"fingerprint"`
 	SyncedAt     string `json:"synced_at"`
-	// RestartRequired is always true: the host memoizes skill discovery at
-	// startup and never hot-reloads it.
-	RestartRequired bool `json:"restart_required"`
+	// RestartRequired is true whenever OpenCode is published: the host
+	// memoizes skill discovery at startup and never hot-reloads it.
+	RestartRequired *bool `json:"restart_required,omitempty"`
+	// Harnesses holds one entry per effective harness, in publication order,
+	// with its D10 publication outcome.
+	Harnesses []syncHarness `json:"harnesses"`
+}
+
+// syncHarness is one harness's publication outcome.
+type syncHarness struct {
+	Name         string `json:"name"`
+	Outcome      string `json:"outcome"`
+	SnapshotRoot string `json:"snapshot_root"`
+	SwapDir      string `json:"swap_dir"`
+	// RetiredPath names the only surviving copy of the previous snapshot
+	// when publication failed and it could not be restored.
+	RetiredPath string `json:"retired_path,omitempty"`
+}
+
+func (r *syncResult) complete() bool {
+	for _, h := range r.Harnesses {
+		if h.Outcome != string(sync.OutcomePublished) {
+			return false
+		}
+	}
+	return true
+}
+
+// openCodeOnly reports whether OpenCode is the only harness, in which case
+// human output keeps its original form (D11).
+func (r *syncResult) openCodeOnly() bool {
+	return len(r.Harnesses) == 1 && r.Harnesses[0].Name == hostint.OpenCodeName
 }
 
 func (r *syncResult) PrintHuman(w io.Writer) {
+	if !r.complete() {
+		fmt.Fprintln(w, "sync did not complete:")
+		for _, h := range r.Harnesses {
+			fmt.Fprintf(w, "  %-12s %s\n", h.Name, strings.ReplaceAll(h.Outcome, "_", " "))
+			if h.RetiredPath != "" {
+				fmt.Fprintf(w, "    previous snapshot preserved at %s\n", h.RetiredPath)
+			}
+		}
+		fmt.Fprintln(w, "\nRe-run \"svibe sync\" to publish the rest.")
+		return
+	}
+
 	fmt.Fprintf(w, "synced %d skill(s)\n", r.SkillCount)
-	fmt.Fprintf(w, "  %s\n", r.SkillsDir)
+	if r.openCodeOnly() {
+		fmt.Fprintf(w, "  %s\n", r.SkillsDir)
+	} else {
+		for _, h := range r.Harnesses {
+			fmt.Fprintf(w, "  %s: %s\n", h.Name, h.SwapDir)
+		}
+	}
 	fmt.Fprintf(w, "  fingerprint %s\n", short(r.Fingerprint))
-	fmt.Fprintln(w, "\nRestart OpenCode to pick up these skills.")
-	fmt.Fprintln(w, "OpenCode reads skills once at startup and does not reload them.")
+	if r.RestartRequired != nil && *r.RestartRequired {
+		fmt.Fprintln(w, "\nRestart OpenCode to pick up these skills.")
+		fmt.Fprintln(w, "OpenCode reads skills once at startup and does not reload them.")
+	}
 }
 
 func runSync(e *Env, args []string) error {
@@ -51,7 +103,14 @@ func runSync(e *Env, args []string) error {
 	}
 
 	home := p.env.Home
-	hosts := projectHosts(e, p.env.ProjectRoot)
+	hosts, unsupported := projectHosts(e, p.harnesses)
+	for _, name := range unsupported {
+		unsupportedHarness(&d, true, p.env.ProjectRoot, name)
+	}
+	if len(unsupported) > 0 {
+		out.Emit(false, d, nil)
+		return Failure
+	}
 
 	var targets []sync.Target
 	for _, h := range hosts {
@@ -83,23 +142,32 @@ func runSync(e *Env, args []string) error {
 		SvibeVersion: buildinfo.Version,
 	})
 	d.Extend(sd)
-	// A publication failure still returns per-host outcomes; rendering them
-	// is the D11 harnesses array (sv-bj8.4). Until then the diagnostics name
-	// the failed and unattempted hosts.
-	if res == nil || sd.HasErrors() {
+	if res == nil {
 		out.Emit(false, d, nil)
 		return Failure
 	}
 
+	// A failed publication still reports every host's outcome (D10, D11).
 	result := &syncResult{
-		SkillCount:      res.SkillCount,
-		Fingerprint:     res.Fingerprint,
-		SyncedAt:        res.SyncedAt,
-		RestartRequired: true,
+		SkillCount:  res.SkillCount,
+		Fingerprint: res.Fingerprint,
+		SyncedAt:    res.SyncedAt,
+	}
+	for _, h := range res.Hosts {
+		result.Harnesses = append(result.Harnesses, syncHarness{
+			Name:         h.Host,
+			Outcome:      string(h.Outcome),
+			SnapshotRoot: h.SnapshotRoot,
+			SwapDir:      h.SwapDir,
+			RetiredPath:  h.RetiredPath,
+		})
 	}
 	if oc := res.Host(hostint.OpenCodeName); oc != nil {
 		result.SnapshotRoot = oc.SnapshotRoot
 		result.SkillsDir = oc.SwapDir
+		// Only a published OpenCode snapshot needs a host restart.
+		restart := oc.Outcome == sync.OutcomePublished
+		result.RestartRequired = &restart
 	}
 
 	if !out.Emit(!d.HasErrors(), d, result) {

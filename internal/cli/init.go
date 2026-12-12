@@ -13,6 +13,7 @@ import (
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/pack"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
+	"github.com/mwenkdev/structured-vibe/internal/scope"
 )
 
 // initialVersion is the starting version for a new project pack.
@@ -26,8 +27,19 @@ type initResult struct {
 	Created     []string `json:"created"`
 	AlreadyDone bool     `json:"already_initialized"`
 	// Registered reports whether the project OpenCode config lists the
-	// generated snapshot in skills.paths.
-	Registered bool `json:"snapshot_registered"`
+	// generated snapshot in skills.paths. It is omitted when OpenCode is not
+	// among the hosts init registered (D11, R-16).
+	Registered *bool `json:"snapshot_registered,omitempty"`
+	// Harnesses holds one entry per host init registered (D11).
+	Harnesses []initHarness `json:"harnesses"`
+}
+
+// initHarness is one host's registration result.
+type initHarness struct {
+	Name       string `json:"name"`
+	Registered bool   `json:"registered"`
+	// ConfigPath is the host file holding the registration, when known.
+	ConfigPath string `json:"config_path,omitempty"`
 }
 
 func (r *initResult) PrintHuman(w io.Writer) {
@@ -40,8 +52,15 @@ func (r *initResult) PrintHuman(w io.Writer) {
 	for _, c := range r.Created {
 		fmt.Fprintf(w, "  created %s\n", c)
 	}
-	if r.Registered {
-		fmt.Fprintf(w, "  registered %s in skills.paths\n", paths.OpenCodeSkillsRelPath)
+	for _, h := range r.Harnesses {
+		if !h.Registered {
+			continue
+		}
+		if h.Name == hostint.OpenCodeName {
+			fmt.Fprintf(w, "  registered %s in skills.paths\n", paths.OpenCodeSkillsRelPath)
+			continue
+		}
+		fmt.Fprintf(w, "  registered %s (%s)\n", h.Name, h.ConfigPath)
 	}
 	fmt.Fprintf(w, "\nAdd skills under %s\n", filepath.Join(r.PackDir, pack.SkillsDir))
 	fmt.Fprintln(w, "Then run \"svibe sync\" to publish them to OpenCode.")
@@ -143,22 +162,53 @@ func runInit(e *Env, args []string) error {
 	return nil
 }
 
-// registerHosts registers every project host and records the result. The
-// snapshot_registered field describes OpenCode; per-host results for other
-// hosts are the D11 harnesses array (sv-bj8.4).
+// initHarnesses are the hosts init registers. Until init manages the
+// harnesses: line (sv-bj8.5), it registers OpenCode as it always has.
+var initHarnesses = []string{hostint.OpenCodeName}
+
+// registerHosts registers every host init acts on and records the result.
+// The top-level snapshot_registered field describes OpenCode.
 func registerHosts(e *Env, root string, res *initResult, d *diag.Diagnostics) []hostint.Host {
-	hosts := projectHosts(e, root)
+	hosts, _ := projectHosts(e, initHarnesses)
+	res.Harnesses = []initHarness{}
 	for _, h := range hosts {
 		cfgPath, changed, rd := h.Register(root)
 		d.Extend(rd)
 		if changed {
 			res.Created = append(res.Created, cfgPath)
 		}
+		ok := !rd.HasErrors()
+		res.Harnesses = append(res.Harnesses, initHarness{
+			Name: h.Name(), Registered: ok, ConfigPath: cfgPath,
+		})
 		if h.Name() == hostint.OpenCodeName {
-			res.Registered = !rd.HasErrors()
+			res.Registered = &ok
 		}
 	}
+	// A declared harness this build cannot act on is reported, not fatal
+	// (decision on sv-bj8.4: sync fails, status and init warn).
+	for _, name := range declaredUnsupported(root) {
+		unsupportedHarness(d, false, root, name)
+	}
 	return hosts
+}
+
+// declaredUnsupported returns the harnesses the project manifest declares
+// that this build has no host implementation for. It is best effort: a
+// manifest that does not load declares nothing here, and the commands that
+// load it report why.
+func declaredUnsupported(root string) []string {
+	p, _ := pack.Load(paths.ProjectPackDir(root), scope.Project)
+	if p == nil || !p.Manifest.HarnessesDeclared() {
+		return nil
+	}
+	var out []string
+	for _, name := range p.Manifest.Harnesses {
+		if _, ok := hostint.Lookup(name); !ok {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // gitignoreEntry is the path excluded from version control.

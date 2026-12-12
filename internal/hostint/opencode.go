@@ -114,6 +114,23 @@ func (o OpenCode) Status(projectRoot, home string) Status {
 	return st
 }
 
+// HasLegacyEvidence reports whether a project shows an OpenCode integration
+// from before the harnesses: field existed (D1): its project config lists the
+// svibe snapshot in skills.paths, or a published OpenCode snapshot exists.
+//
+// A published snapshot exists when its swap unit exists, never merely its
+// root (R-11): a root holding only a lock file is not evidence.
+func HasLegacyEvidence(projectRoot string) bool {
+	if projectRoot == "" {
+		return false
+	}
+	if snapshotRegistered(projectRoot) {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(paths.OpenCodeSnapshotDir(projectRoot), sync.SkillsDirName))
+	return err == nil && info.IsDir()
+}
+
 // snapshotRegistered reports whether the project config lists the snapshot.
 func snapshotRegistered(projectRoot string) bool {
 	path, exists := FindProjectConfig(projectRoot)

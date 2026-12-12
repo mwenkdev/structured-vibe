@@ -5,18 +5,35 @@ import (
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 )
 
-// projectHosts returns the hosts the project commands (sync, status, init)
-// act on for the project at projectRoot.
+// projectHosts maps a project's harness names to host implementations.
 //
-// Until the harnesses: manifest field lands (sv-bj8.4), every project uses
-// OpenCode, so this is a fixed [opencode]. sv-bj8.4 replaces this body with
-// effective-harness resolution; callers do not change.
-func projectHosts(e *Env, projectRoot string) []hostint.Host {
-	_ = projectRoot // used by effective-harness resolution (sv-bj8.4)
+// A valid harness this build does not implement yet (claude-code until
+// sv-bj8.8) is returned in unsupported; callers decide how to report it
+// (decision on sv-bj8.4: sync fails, status and init warn).
+func projectHosts(e *Env, harnesses []string) (hosts []hostint.Host, unsupported []string) {
 	if e.Hosts != nil {
-		return e.Hosts
+		return e.Hosts, nil
 	}
-	return []hostint.Host{hostint.OpenCode{}}
+	for _, name := range harnesses {
+		h, ok := hostint.Lookup(name)
+		if !ok {
+			unsupported = append(unsupported, name)
+			continue
+		}
+		hosts = append(hosts, h)
+	}
+	return hosts, unsupported
+}
+
+// unsupportedHarness reports a declared harness this build cannot act on.
+func unsupportedHarness(d *diag.Diagnostics, fatal bool, root, name string) {
+	msg := "harness %q is declared in the project manifest, but this svibe does not " +
+		"implement it yet"
+	if fatal {
+		d.Errorf("harness.unsupported", root, msg+"; nothing was published", name)
+		return
+	}
+	d.Warnf("harness.unsupported", root, msg, name)
 }
 
 // hasHost reports whether hosts includes the named host.

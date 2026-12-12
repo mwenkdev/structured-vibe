@@ -132,6 +132,16 @@ func validateEnvironment(e *Env, out *cliout.Writer) error {
 		return Failure
 	}
 
+	// Validating the active environment is a project command and needs a
+	// configured harness (D1, H-08). Validating one pack by path is not.
+	if !d.HasErrors() {
+		if _, hd := effectiveHarnesses(environment, harnessRequired); hd.HasErrors() {
+			d.Extend(hd)
+			out.Emit(false, d, nil)
+			return Failure
+		}
+	}
+
 	target := "active environment"
 	if environment.ProjectRoot != "" {
 		target = environment.ProjectRoot
