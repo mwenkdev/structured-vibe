@@ -132,7 +132,7 @@ func runAdminSetup(e *Env, args []string) error {
 	home := homeDir()
 
 	for _, host := range targets {
-		info, hd := installHost(host, configHome, home)
+		info, hd := installHost(e, host, configHome, home)
 		d.Extend(hd)
 		res.Targets = append(res.Targets, info)
 	}
@@ -178,11 +178,11 @@ func runAdminUpdate(e *Env, args []string) error {
 	explicit := len(rest) > 0
 
 	for _, host := range targets {
-		if !explicit && !hostInstalled(host, home) {
+		if !explicit && !hostInstalled(e, host, home) {
 			res.Targets = append(res.Targets, adminTargetInfo{Host: host, Skipped: true})
 			continue
 		}
-		info, hd := installHost(host, configHome, home)
+		info, hd := installHost(e, host, configHome, home)
 		d.Extend(hd)
 		res.Targets = append(res.Targets, info)
 	}
@@ -224,7 +224,7 @@ func runAdminRemove(e *Env, args []string) error {
 
 	for _, host := range targets {
 		info := adminTargetInfo{Host: host}
-		h, _ := hostint.Lookup(host)
+		h, _ := e.lookupHost(host)
 		path, removed, rd := h.RemoveIntegration(home)
 		d.Extend(rd)
 		info.Path = path
@@ -241,11 +241,11 @@ func runAdminRemove(e *Env, args []string) error {
 }
 
 // installHost installs or refreshes one host integration.
-func installHost(name, configHome, home string) (adminTargetInfo, diag.Diagnostics) {
+func installHost(e *Env, name, configHome, home string) (adminTargetInfo, diag.Diagnostics) {
 	var d diag.Diagnostics
 	info := adminTargetInfo{Host: name}
 
-	h, ok := hostint.Lookup(name)
+	h, ok := e.lookupHost(name)
 	if !ok {
 		d.Errorf("admin.unknown-host", "", "unknown host integration %q", name)
 		return info, d
@@ -262,8 +262,8 @@ func installHost(name, configHome, home string) (adminTargetInfo, diag.Diagnosti
 	return info, d
 }
 
-func hostInstalled(name, home string) bool {
-	h, ok := hostint.Lookup(name)
+func hostInstalled(e *Env, name, home string) bool {
+	h, ok := e.lookupHost(name)
 	return ok && h.IntegrationInstalled(home)
 }
 

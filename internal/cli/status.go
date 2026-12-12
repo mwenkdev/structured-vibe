@@ -248,7 +248,7 @@ func runStatus(e *Env, args []string) error {
 		res.Registered = &registered
 	}
 
-	d.Extend(undeclaredDrift(p.env.ProjectRoot, p.env.ConfigHome, p.harnesses))
+	d.Extend(undeclaredDrift(e.knownHosts(), p.env.ProjectRoot, p.env.ConfigHome, p.harnesses))
 
 	// Staleness is informational state, not command failure.
 	if !out.Emit(!d.HasErrors(), d, res) {
@@ -261,12 +261,12 @@ func runStatus(e *Env, args []string) error {
 // still has a registration or a published snapshot here (D12). Status only
 // reports it; removal is always the explicit "svibe init --remove-harness".
 // A snapshot root holding only a lock file is not drift (R-11).
-func undeclaredDrift(projectRoot, configHome string, effective []string) diag.Diagnostics {
+func undeclaredDrift(known []hostint.Host, projectRoot, configHome string, effective []string) diag.Diagnostics {
 	var d diag.Diagnostics
 	if projectRoot == "" {
 		return d
 	}
-	for _, h := range hostint.Known() {
+	for _, h := range known {
 		if contains(effective, h.Name()) {
 			continue
 		}

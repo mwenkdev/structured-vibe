@@ -45,6 +45,11 @@ type Env struct {
 	// it nil and exec.LookPath is used.
 	LookPath func(file string) (string, error)
 
+	// ClaudeRunner overrides claude CLI execution for the Claude Code host.
+	// Tests set this to describe a fake claude; production leaves it nil and
+	// the real executable runs.
+	ClaudeRunner hostint.ClaudeRunner
+
 	// BDRunner overrides bd process execution. Tests set this to describe a
 	// fake work graph; production leaves it nil and the real bd binary runs.
 	BDRunner bd.Runner

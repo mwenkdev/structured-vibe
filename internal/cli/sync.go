@@ -100,19 +100,32 @@ func runSync(e *Env, args []string) error {
 	}
 
 	out := cliout.New(e.Stdout, e.Stderr, *asJSON)
-
-	p, d := buildPlan(e)
-	if p == nil || d.HasErrors() {
+	result, d := syncProject(e)
+	if result == nil {
 		out.Emit(false, d, nil)
 		return Failure
+	}
+	if !out.Emit(!d.HasErrors(), d, result) {
+		return Failure
+	}
+	return nil
+}
+
+// syncProject runs the sync transaction for the effective harnesses and
+// returns its result. The result is nil when sync failed before publication;
+// a failed publication still reports every host's outcome (D10, D11). init
+// reuses it to publish before registering Claude Code (D3).
+func syncProject(e *Env) (*syncResult, diag.Diagnostics) {
+	p, d := buildPlan(e)
+	if p == nil || d.HasErrors() {
+		return nil, d
 	}
 
 	home := p.env.Home
 	hosts, hd := projectHosts(e, p.harnesses)
 	d.Extend(hd)
 	if hd.HasErrors() {
-		out.Emit(false, d, nil)
-		return Failure
+		return nil, d
 	}
 	packName := projectPackName(p)
 
@@ -121,8 +134,7 @@ func runSync(e *Env, args []string) error {
 		root := h.SnapshotRoot(p.env.ProjectRoot, p.env.ConfigHome)
 		if root == "" {
 			d.Errorf("sync.no-target", "", "cannot determine where to publish the snapshot")
-			out.Emit(false, d, nil)
-			return Failure
+			return nil, d
 		}
 		targets = append(targets, sync.Target{
 			Name:         h.Name(),
@@ -147,8 +159,7 @@ func runSync(e *Env, args []string) error {
 	})
 	d.Extend(sd)
 	if res == nil {
-		out.Emit(false, d, nil)
-		return Failure
+		return nil, d
 	}
 
 	// A failed publication still reports every host's outcome (D10, D11).
@@ -173,11 +184,7 @@ func runSync(e *Env, args []string) error {
 		restart := oc.Outcome == sync.OutcomePublished
 		result.RestartRequired = &restart
 	}
-
-	if !out.Emit(!d.HasErrors(), d, result) {
-		return Failure
-	}
-	return nil
+	return result, d
 }
 
 // stager adapts a host's layout to the sync transaction's staging step.

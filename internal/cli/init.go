@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/mwenkdev/structured-vibe/internal/atomicfile"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
@@ -39,6 +41,9 @@ type initResult struct {
 	Migrated bool `json:"migrated"`
 	// HarnessesChanged reports that this run edited the harnesses: line.
 	HarnessesChanged bool `json:"harnesses_changed"`
+	// Synced reports that init ran sync to publish the Claude Code snapshot
+	// before registering it (D3).
+	Synced bool `json:"synced"`
 	// Deactivated holds one entry per --remove-harness name (D12).
 	Deactivated []initDeactivation `json:"deactivated"`
 }
@@ -60,6 +65,10 @@ type initHarness struct {
 	Registered bool   `json:"registered"`
 	// ConfigPath is the host file holding the registration, when known.
 	ConfigPath string `json:"config_path,omitempty"`
+	// Pending reports that registration did not happen and the warnings
+	// name the step that blocked it, such as an unpublished snapshot or a
+	// missing claude executable (D3). Init still succeeds.
+	Pending bool `json:"pending"`
 }
 
 func (r *initResult) PrintHuman(w io.Writer) {
@@ -67,6 +76,7 @@ func (r *initResult) PrintHuman(w io.Writer) {
 		fmt.Fprintf(w, "project pack already exists at %s\n", r.PackDir)
 		r.printHarnessChange(w)
 		r.printDeactivated(w)
+		r.printTrustHint(w)
 		return
 	}
 	fmt.Fprintf(w, "initialized project pack %q (%s)\n", r.PackName, r.Version)
@@ -86,6 +96,7 @@ func (r *initResult) PrintHuman(w io.Writer) {
 		}
 		fmt.Fprintf(w, "  registered %s (%s)\n", h.Name, h.ConfigPath)
 	}
+	r.printTrustHint(w)
 	fmt.Fprintf(w, "\nAdd skills under %s\n", filepath.Join(r.PackDir, pack.SkillsDir))
 	if len(r.DeclaredHarnesses) == 0 {
 		fmt.Fprintln(w, "No harness is configured yet; run \"svibe init --add-harness <name>\" "+
@@ -106,6 +117,18 @@ func (r *initResult) printHarnessChange(w io.Writer) {
 		fmt.Fprintln(w, "  removed the harnesses: line; no harness is configured")
 	case r.HarnessesChanged:
 		fmt.Fprintf(w, "  set %s\n", pack.HarnessesLine(r.DeclaredHarnesses))
+	}
+}
+
+// printTrustHint tells the human that Claude Code loads the plugin only in a
+// trusted workspace (D3, E7).
+func (r *initResult) printTrustHint(w io.Writer) {
+	for _, h := range r.Harnesses {
+		if h.Name == hostint.ClaudeCodeName && h.Registered {
+			fmt.Fprintln(w, "\nStart a new interactive Claude Code session in this repository and trust "+
+				"the workspace when asked; the skills load as svibe:<skill>, for example /svibe:sv-plan.")
+			return
+		}
 	}
 }
 
@@ -201,11 +224,12 @@ func runInit(e *Env, args []string) error {
 		d.Extend(hd)
 		res.DeclaredHarnesses = nonNil(declared)
 		if !hd.HasErrors() {
-			deactivateHosts(root, removes, res, &d)
+			deactivateHosts(e, root, removes, res, &d)
 		}
 		// Re-running init on an existing pack still repairs host registration,
 		// which is how a user recovers after editing opencode.json by hand.
 		// It registers only the declared harnesses.
+		prepareClaudeCode(e, root, declared, res, &d)
 		registerHosts(e, root, declared, res, &d)
 		if !out.Emit(!d.HasErrors(), d, res) {
 			return Failure
@@ -248,7 +272,7 @@ func runInit(e *Env, args []string) error {
 	d.Extend(hd)
 	res.DeclaredHarnesses = nonNil(declared)
 	if !hd.HasErrors() {
-		deactivateHosts(root, removes, res, &d)
+		deactivateHosts(e, root, removes, res, &d)
 	}
 
 	// Point each declared host at the generated snapshot; undeclared hosts
@@ -256,9 +280,11 @@ func runInit(e *Env, args []string) error {
 	// For OpenCode, existing entries are preserved: it replaces the
 	// skills.paths array at the higher-precedence scope rather than merging,
 	// so overwriting it would silently discard paths the user configured.
+	prepareClaudeCode(e, root, declared, res, &d)
 	hosts := registerHosts(e, root, declared, res, &d)
 
-	if hasHost(hosts, hostint.OpenCodeName) {
+	// A sync run by init has already reported this.
+	if hasHost(hosts, hostint.OpenCodeName) && !res.Synced {
 		d.Extend(hostint.CheckGlobalSkillsPathsShadowed(homeDir(), root))
 	}
 
@@ -286,6 +312,7 @@ func registerHosts(e *Env, root string, declared []string, res *initResult,
 		ok := !rd.HasErrors() && cfgPath != ""
 		res.Harnesses = append(res.Harnesses, initHarness{
 			Name: h.Name(), Registered: ok, ConfigPath: cfgPath,
+			Pending: !ok && !rd.HasErrors(),
 		})
 		if h.Name() == hostint.OpenCodeName {
 			res.Registered = &ok
@@ -302,10 +329,10 @@ func registerHosts(e *Env, root string, declared []string, res *initResult,
 // harness that is no longer declared, which is the cleanup path after a hand
 // edit. A host-side failure is a warning from the host; the snapshot is still
 // removed.
-func deactivateHosts(root string, removes []string, res *initResult, d *diag.Diagnostics) {
+func deactivateHosts(e *Env, root string, removes []string, res *initResult, d *diag.Diagnostics) {
 	configHome, _ := paths.ConfigHome()
 	for _, name := range removes {
-		h, ok := hostint.Lookup(name)
+		h, ok := e.lookupHost(name)
 		if !ok {
 			d.Errorf("harness.no-host", "", "internal error: harness %q has no host implementation", name)
 			continue
@@ -320,6 +347,92 @@ func deactivateHosts(root string, removes []string, res *initResult, d *diag.Dia
 		}
 		res.Deactivated = append(res.Deactivated, x)
 	}
+}
+
+// prepareClaudeCode runs the init steps Claude Code registration needs when
+// the project declares it (D3): keep .claude/settings.local.json out of Git,
+// and publish the snapshot first when it is not published for this location
+// yet. A sync that
+// fails does not fail init; its errors become warnings that name the
+// blocking step, and registration is reported pending.
+func prepareClaudeCode(e *Env, root string, declared []string, res *initResult, d *diag.Diagnostics) {
+	if !contains(declared, hostint.ClaudeCodeName) {
+		return
+	}
+	gitignore := filepath.Join(root, ".gitignore")
+	if changed, err := ensureLocalSettingsIgnored(root); err != nil {
+		d.Warnf("init.gitignore", gitignore, "cannot update .gitignore: %v; add %s to it by hand",
+			err, hostint.LocalSettingsRelPath)
+	} else if changed && !contains(res.Created, gitignore) {
+		res.Created = append(res.Created, gitignore)
+	}
+
+	// Publish when nothing is published yet, or when the snapshot was
+	// published from before a repository move and so carries a stale name.
+	if hostint.PublishedHere(root) {
+		return
+	}
+	result, sd := syncProject(e)
+	// syncProject starts from the same pre-dispatch diagnostics init already
+	// carries; do not report them twice.
+	if len(sd) >= len(e.pre) {
+		sd = sd[len(e.pre):]
+	}
+	if result != nil && result.complete() && !sd.HasErrors() {
+		d.Extend(sd)
+		res.Synced = true
+		return
+	}
+	for _, x := range sd {
+		x.Severity = diag.SeverityWarning
+		*d = append(*d, x)
+	}
+}
+
+// localSettingsEntry is the .gitignore line for Claude Code's local settings.
+var localSettingsEntry = "/" + hostint.LocalSettingsRelPath
+
+// ensureLocalSettingsIgnored adds .claude/settings.local.json to .gitignore
+// unless Git already ignores it (D3, E10): the file holds machine-specific
+// absolute paths. When git cannot answer, the entry is added unless
+// .gitignore already lists it.
+func ensureLocalSettingsIgnored(root string) (bool, error) {
+	cmd := exec.Command("git", "-C", root, "check-ignore", "-q", hostint.LocalSettingsRelPath)
+	err := cmd.Run()
+	if err == nil {
+		return false, nil // already ignored
+	}
+
+	path := filepath.Join(root, ".gitignore")
+	existing, rerr := os.ReadFile(path)
+	if rerr != nil && !os.IsNotExist(rerr) {
+		return false, rerr
+	}
+	var exit *exec.ExitError
+	notIgnored := errors.As(err, &exit) && exit.ExitCode() == 1
+	if !notIgnored {
+		for _, line := range strings.Split(string(existing), "\n") {
+			l := strings.TrimSpace(line)
+			if l == localSettingsEntry || l == hostint.LocalSettingsRelPath {
+				return false, nil
+			}
+		}
+	}
+
+	var b strings.Builder
+	if len(existing) > 0 {
+		b.Write(existing)
+		if !strings.HasSuffix(string(existing), "\n") {
+			b.WriteByte('\n')
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("# Claude Code local settings (machine-specific paths)\n")
+	b.WriteString(localSettingsEntry + "\n")
+	if err := atomicfile.Write(path, []byte(b.String())); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func nonNil(list []string) []string {

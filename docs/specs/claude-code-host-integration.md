@@ -332,11 +332,17 @@ claude plugin install svibe@<name> --scope local
   OpenCode these are `RegisterSnapshotPath` and
   `CheckGlobalSkillsPathsShadowed`; for Claude Code, plugin registration. A
   Claude-Code-only project gets no `opencode.json`.
-- **Ownership rule (R-15).** A marketplace entry is svibe-owned for this
-  repository when:
+- **Ownership rule (R-15).** A marketplace entry in this repository's
+  `.claude/settings.local.json` is svibe-owned when:
   - its name has the prefix `structured-vibe-`, and
-  - its `source.path` lies under this repository's
-    `.structured-vibe/generated/claude-code/`, with any hash.
+  - its `source.path` ends with
+    `.structured-vibe/generated/claude-code/marketplace`, under any parent
+    directory and with any hash.
+
+  The parent directory is deliberately not checked. The file is local to
+  this repository, so its entries are this repository's registrations, and
+  after a repository move they still name the old absolute path (human
+  decision 2026-12-12, sv-bj8.9).
 
   A plugin entry is svibe-owned when its key is `svibe@<such a name>`. Status,
   drift detection, and D12 removal all use this one rule. That includes
@@ -926,7 +932,7 @@ and R-12 were applied as recommended, without objection.
 | R-12 removal commands unprobed | Major | Probed (E11): `uninstall --scope local` plus scope-less `marketplace remove` leave no svibe entry, so svibe never edits Claude settings |
 | R-13 last-harness dead end; legacy check with no manifest | Minor | H-08: removing the last harness deletes the line, and no evidence means project commands error; the legacy check covers a missing manifest |
 | R-14 debris cleanup could delete the only surviving tree | Minor | `.staging-*` removed at lock time; `.retired-*` removed only after that host publishes |
-| R-15 no ownership rule for registrations | Minor | D3 ownership rule (prefix plus path under this repository, any hash), used by status, drift, and removal |
+| R-15 no ownership rule for registrations | Minor | D3 ownership rule (prefix plus a path ending in the generated marketplace directory, any parent and hash; amended 2026-12-12 so moved repositories match), used by status, drift, and removal |
 | R-16 top-level JSON undefined without OpenCode | Minor | D11 omits the OpenCode-specific top-level fields when OpenCode is not effective |
 | R-17 architecture 2.5 not amended | Minor | Added to the amendment list |
 | H-04 machine-level removal | `svibe admin remove <host>` (D4) |

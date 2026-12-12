@@ -42,11 +42,15 @@ const marketplacePrefix = "structured-vibe-"
 
 // ClaudeCode is the Claude Code host.
 //
-// It publishes the snapshot today. Registration through the claude CLI
-// (sv-bj8.9) and the user-level hooks that admin installs and sync verifies
-// (sv-bj8.11) are added by later beads; until then Register registers
-// nothing, VerifyIntegration passes, and admin does not offer this host.
-type ClaudeCode struct{}
+// It publishes the snapshot and registers it through the claude CLI
+// (claudecode_register.go). The user-level hooks that admin installs and
+// sync verifies arrive with sv-bj8.11; until then VerifyIntegration passes
+// and admin does not offer this host.
+type ClaudeCode struct {
+	// Runner runs the claude CLI; nil runs the real executable. Tests set
+	// it so they never touch the machine's Claude Code configuration.
+	Runner ClaudeRunner
+}
 
 var _ Host = ClaudeCode{}
 
@@ -73,12 +77,18 @@ func (ClaudeCode) SwapUnit() string { return MarketplaceDirName }
 // let one repository silently load another's skills. The path hash separates
 // different repositories and two clones of the same project.
 func MarketplaceName(packName, marketplaceDir string) string {
+	return marketplacePrefix + packName + "-" + locationHash(marketplaceDir)
+}
+
+// locationHash is the path part of a marketplace name: the first 8 hex
+// digits of SHA-256 over the absolute marketplace directory.
+func locationHash(marketplaceDir string) string {
 	abs, err := filepath.Abs(marketplaceDir)
 	if err != nil {
 		abs = marketplaceDir
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
-	return marketplacePrefix + packName + "-" + hex.EncodeToString(sum[:])[:8]
+	return hex.EncodeToString(sum[:])[:8]
 }
 
 type marketplaceManifest struct {
@@ -193,24 +203,8 @@ func (ClaudeCode) InstallIntegration(string, string) (string, bool, diag.Diagnos
 // IntegrationInstalled implements Host.
 func (ClaudeCode) IntegrationInstalled(string) bool { return false }
 
-// Register implements Host. Registration through the claude CLI is added by
-// sv-bj8.9; until then nothing is registered.
-func (ClaudeCode) Register(string) (string, bool, diag.Diagnostics) { return "", false, nil }
-
 // RemoveIntegration implements Host. There is no Claude Code integration to
 // remove until its hooks exist (sv-bj8.11).
 func (ClaudeCode) RemoveIntegration(string) (string, bool, diag.Diagnostics) {
 	return "", false, nil
 }
-
-// Deactivate implements Host. Nothing is registered until sv-bj8.9, so there
-// is nothing to undo.
-func (ClaudeCode) Deactivate(string) (string, bool, diag.Diagnostics) { return "", false, nil }
-
-// HasRegistration implements Host. Detection of a svibe-owned marketplace in
-// .claude/settings.local.json arrives with sv-bj8.9.
-func (ClaudeCode) HasRegistration(string) bool { return false }
-
-// Status implements Host. Integration and registration warnings arrive with
-// sv-bj8.11 and sv-bj8.9.
-func (ClaudeCode) Status(string, string) Status { return Status{} }

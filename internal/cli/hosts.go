@@ -12,11 +12,15 @@ import (
 func projectHosts(e *Env, harnesses []string) ([]hostint.Host, diag.Diagnostics) {
 	var d diag.Diagnostics
 	if e.Hosts != nil {
-		return e.Hosts, d
+		var hosts []hostint.Host
+		for _, h := range e.Hosts {
+			hosts = append(hosts, e.withRunner(h))
+		}
+		return hosts, d
 	}
 	var hosts []hostint.Host
 	for _, name := range harnesses {
-		h, ok := hostint.Lookup(name)
+		h, ok := e.lookupHost(name)
 		if !ok {
 			d.Errorf("harness.no-host", "", "internal error: harness %q has no host implementation", name)
 			continue
@@ -24,6 +28,43 @@ func projectHosts(e *Env, harnesses []string) ([]hostint.Host, diag.Diagnostics)
 		hosts = append(hosts, h)
 	}
 	return hosts, d
+}
+
+// defaultClaudeRunner runs the claude CLI when Env.ClaudeRunner is nil; nil
+// means the real executable. The package tests replace it so no test can
+// change the machine's Claude Code configuration.
+var defaultClaudeRunner hostint.ClaudeRunner
+
+// withRunner gives a Claude Code host this command's claude runner. Every
+// host the commands use passes through it.
+func (e *Env) withRunner(h hostint.Host) hostint.Host {
+	cc, ok := h.(hostint.ClaudeCode)
+	if !ok {
+		return h
+	}
+	cc.Runner = e.ClaudeRunner
+	if cc.Runner == nil {
+		cc.Runner = defaultClaudeRunner
+	}
+	return cc
+}
+
+// lookupHost is hostint.Lookup with this command's claude runner.
+func (e *Env) lookupHost(name string) (hostint.Host, bool) {
+	h, ok := hostint.Lookup(name)
+	if !ok {
+		return nil, false
+	}
+	return e.withRunner(h), true
+}
+
+// knownHosts is hostint.Known with this command's claude runner.
+func (e *Env) knownHosts() []hostint.Host {
+	var out []hostint.Host
+	for _, h := range hostint.Known() {
+		out = append(out, e.withRunner(h))
+	}
+	return out
 }
 
 // hasHost reports whether hosts includes the named host.
