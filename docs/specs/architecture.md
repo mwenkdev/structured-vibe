@@ -19,7 +19,7 @@ The core architectural rule is:
 
 > Structured Vibe resolves, validates, materializes, and advises. The host loads skills, runs models, and executes tools.
 
-For v1, OpenCode is the only supported host integration.
+V1 has two host integrations: OpenCode and Claude Code (section 12).
 
 ---
 
@@ -53,13 +53,15 @@ Structured Vibe should recompute derived state whenever practical rather than gr
 
 Persistent state is limited to data with a concrete purpose, such as generated output and the minimum sync fingerprint metadata needed to detect staleness.
 
+Ephemeral per-session host integration state, such as the Claude Code hook's record of the current model and of the `(skill, model)` combinations already handled, is not authoritative persistent state. It can be deleted at any time; the only effect is a possibly repeated warning ([Claude Code host integration](claude-code-host-integration.md) D6).
+
 Transient work uses the operating system's temporary directory.
 
 ### 2.5 Transactional mutation
 
 Commands that publish a coherent generated state should either complete successfully or leave the previous state unchanged.
 
-`svibe sync` is transactional.
+`svibe sync` is transactional per host: a failure before publication changes nothing for any host, and publication is atomic per host (13.5).
 
 The release process is also transactional: a full release and its tag exist only if the release pipeline succeeds. Prereleases are exempt; `docs/specs/releasing.md` is authoritative for the release invariant and its exceptions.
 
@@ -93,7 +95,7 @@ V1 consists of five major parts:
 2. the managed core pack;
 3. user and project skill packs;
 4. the managed model registry;
-5. a thin, user-level OpenCode integration.
+5. thin, user-level host integrations, one per supported host (section 12).
 
 Conceptually:
 
@@ -110,16 +112,16 @@ svibe
   status
     |
     v
-resolved/materialized skill snapshot
+resolved/materialized skill snapshot, one per host
     |
     v
-OpenCode integration
+host integration
     |
     v
-OpenCode native model/tool/session runtime
+host-native model/tool/session runtime
 ```
 
-The CLI contains Structured Vibe logic. The OpenCode integration observes host runtime state and delegates Structured Vibe decisions back to `svibe` rather than duplicating resolver or model-registry logic in JavaScript.
+The CLI contains Structured Vibe logic. Each host integration observes host runtime state and delegates Structured Vibe decisions back to `svibe` rather than duplicating resolver or model-registry logic in host-side code.
 
 ---
 
@@ -135,6 +137,8 @@ V1 commands include:
 
 ```text
 svibe init
+svibe init --add-harness <name>
+svibe init --remove-harness <name>
 svibe validate
 svibe validate <pack-path>
 svibe resolve
@@ -143,12 +147,17 @@ svibe sync
 svibe status
 svibe progress <bead-id>
 
-svibe admin setup
-svibe admin setup opencode
-svibe admin update
-svibe admin update opencode
+svibe admin setup <host>
+svibe admin update [<host>]
+svibe admin remove <host>
 svibe version
+
+svibe hook claude-code
 ```
+
+`svibe hook claude-code` is host-invoked integration plumbing, not a workflow command. Claude Code runs it from the user-level hooks that `svibe admin setup claude-code` installs (12.5); humans do not run it.
+
+**Terminology.** User-facing configuration calls the external tool being integrated a *harness*: the `harnesses:` manifest field (7.3) and the `--add-harness`/`--remove-harness` flags. This document and the code call the same thing a *host*. Structured Vibe itself is not a harness (section 1).
 
 ### 4.1 Infrastructure, not workflow execution
 
@@ -216,8 +225,10 @@ Conceptually:
 ├── config/
 │   └── models.yaml
 └── generated/
-    └── opencode/
+    └── <host>/
 ```
+
+Outside Git, only the OpenCode fallback snapshot is published here (13.2).
 
 Typical platform roots are expected to follow the OS convention rather than forcing a Unix-style path on every platform.
 
@@ -247,7 +258,7 @@ A project may contain exactly one project pack in v1:
     ├── structured-vibe.yaml
     ├── skills/
     └── generated/
-        └── opencode/
+        └── <host>/        # one per effective harness: opencode, claude-code
 ```
 
 Nested `.structured-vibe/` directories are ignored.
@@ -261,6 +272,14 @@ Outside a Git repository:
 - `init` fails because there is no project root.
 
 `svibe init` creates the minimal project structure and adds `.structured-vibe/generated/` to `.gitignore`. The initial pack name is derived from the repository directory name and starts at version `0.1.0`.
+
+Inside a Git repository, the hosts a project publishes to are its **effective harnesses**:
+
+1. the project manifest's `harnesses:` field (7.3), when present;
+2. otherwise `[opencode]`, when there is legacy OpenCode evidence: the project `opencode.json` lists the svibe snapshot path, or a published OpenCode snapshot (its `skills/` directory) exists;
+3. otherwise none. Project commands (`sync`, `status`, `resolve`, `validate`, `advise`) then fail with `harness.none-configured`.
+
+`init`, `admin`, `version`, help, and `hook` are exempt and always run. Only `svibe init` writes the `harnesses:` field; `sync` and `status` warn when a legacy project still needs it recorded. Outside Git there is no project, and this rule does not apply. [Claude Code host integration](claude-code-host-integration.md) D1 is authoritative for these rules, including legacy migration.
 
 ---
 
@@ -318,10 +337,13 @@ Rules:
 - `version` is required and follows SemVer;
 - `description` is optional;
 - `source` is optional and informational only in v1;
+- `harnesses` is optional and valid only in the project pack manifest (see below);
 - pack names use lowercase kebab-case;
 - loaded pack names must be unique within the active resolution environment.
 
 `source` does not trigger installation, cloning, update checks, or network access in v1.
+
+`harnesses` is the only field that is not pack metadata. It lists the hosts this project publishes to, for example `harnesses: [opencode, claude-code]`. Valid entries are `opencode` and `claude-code`. The field is a validation error in core and user pack manifests, so it cannot become a hidden user-wide setting. Duplicate or unknown entries and an empty list are also validation errors. It changes where output goes, not which skills win, so it does not enter the sync fingerprint. See section 6 and [Claude Code host integration](claude-code-host-integration.md) D1.
 
 ### 7.4 User pack discovery
 
@@ -585,11 +607,11 @@ Host adapters contributing their own alias maps is deferred.
 
 ### 11.3 Runtime discovery
 
-The OpenCode integration observes the actual resolved model used for the current request rather than assuming that the configured default model is the active model.
+The host integration observes the actual model used for the current request rather than assuming that the configured default model is the active model.
 
-The plugin passes the reported model identity to `svibe`, which owns canonicalization and tier lookup.
+The integration passes the reported model identity to `svibe`, which owns canonicalization and tier lookup.
 
-The plugin should remain thin and should not duplicate the model registry.
+The integration should remain thin and should not duplicate the model registry.
 
 ### 11.4 Warning semantics
 
@@ -606,10 +628,10 @@ If a loaded skill declares `minimum_driver_tier`:
 Warnings are:
 
 - human-only;
-- visible in the active OpenCode session;
+- visible in the active host session;
 - not injected into model context;
 - non-blocking;
-- emitted at most once per `(skill, model)` combination per OpenCode session.
+- emitted at most once per `(skill, model)` combination per host session.
 
 Changing models during a session causes the next use of that skill to be evaluated against the new model.
 
@@ -617,13 +639,13 @@ The same general philosophy applies to bead-level model recommendations: they gu
 
 ---
 
-## 12. OpenCode Integration
+## 12. Host Integrations
 
-### 12.1 V1 host
+### 12.1 V1 hosts
 
-OpenCode is the only v1 host integration.
+OpenCode and Claude Code are the v1 host integrations. 12.2–12.4 describe OpenCode; 12.5 describes Claude Code.
 
-Claude Code, Codex, and other hosts are deferred.
+Codex and other hosts are deferred (21.4).
 
 ### 12.2 User-level plugin
 
@@ -640,9 +662,12 @@ Host installation is an administrative operation:
 ```text
 svibe admin setup opencode
 svibe admin update opencode
+svibe admin remove opencode
 ```
 
 `svibe admin update` with no target updates all installed host integrations.
+
+`svibe admin remove <host>` deletes only the svibe-owned integration for that host; for OpenCode, the installed plugin file. Removal is machine-wide and never touches a project's registration or snapshot, which `svibe init --remove-harness` handles. Removing an integration that is not installed succeeds without change ([Claude Code host integration](claude-code-host-integration.md) D4, D12).
 
 The installed `svibe` release owns the compatible OpenCode integration version. V1 does not maintain an independent integration compatibility matrix.
 
@@ -670,6 +695,16 @@ V1 uses CLI/subprocess integration.
 
 Core logic must remain transport-independent enough that a future local service could replace repeated process invocation if runtime evidence justifies it.
 
+### 12.5 Claude Code
+
+The Claude Code integration follows the same model as OpenCode: generic user-level infrastructure, with project behavior coming from the repository and its generated snapshot. [Claude Code host integration](claude-code-host-integration.md) D2–D6 is authoritative; in summary:
+
+- **Snapshot (D2).** `svibe sync` publishes the snapshot as a local Claude Code plugin marketplace beneath `generated/claude-code/`, with `marketplace/` as the swap unit. Skills surface as `svibe:<skill>`.
+- **Registration (D3).** `svibe init` registers the plugin for this machine through the `claude` CLI at local scope, under a per-repository marketplace name. svibe never writes Claude Code's plugin state itself.
+- **Hooks (D4).** `svibe admin setup claude-code` merges svibe-owned, user-level hook entries into `~/.claude/settings.json`, preserving everything else. `svibe admin update` and `svibe admin remove claude-code` touch only those entries.
+- **Hook logic (D5).** The hooks run `svibe hook claude-code`, which is the integration's only logic. It reuses `svibe advise` decisions in process, always exits 0, never blocks, and stays silent outside projects that declare `claude-code`. The 12.4 boundary applies: no Structured Vibe logic lives in the host.
+- **Session state (D6).** Hooks are separate processes, so per-session model and dedupe state lives in an ephemeral, deletable cache file (2.4).
+
 ---
 
 ## 13. Sync and Materialization
@@ -686,13 +721,15 @@ Structured Vibe does not automatically resync on every host invocation.
 
 ### 13.2 Repo-local generated output
 
-Inside a Git repository, the resolved OpenCode snapshot is published beneath:
+Inside a Git repository, the resolved snapshot is published once per effective harness (section 6), each beneath its own host directory:
 
 ```text
-<git-root>/.structured-vibe/generated/opencode/
+<git-root>/.structured-vibe/generated/<host>/
 ```
 
-Outside Git, the fallback is:
+Each host directory holds that host's swap unit (`skills/` for OpenCode, `marketplace/` for Claude Code), its sync state, and its sync lock.
+
+Outside Git there is no project, and only the OpenCode snapshot is published, to the fallback:
 
 ```text
 <user-config>/svibe/generated/opencode/
@@ -715,38 +752,39 @@ The resulting tree is a snapshot of the resolved state at synchronization time.
 Conceptually:
 
 ```text
-acquire lock
+acquire every declared host's lock
 validate
 resolve
-build desired snapshot
-verify OpenCode integration
-stage filesystem publication
-publish atomically
-write minimal sync metadata
-release lock
+build desired snapshots
+verify every declared host's integration
+stage every host's filesystem publication
+for each host in turn:
+    publish its snapshot atomically
+    write its minimal sync metadata
+release locks
 ```
 
 Validation and resolution must succeed before publication.
 
-A missing or incompatible required OpenCode integration is a hard sync failure.
+A missing or incompatible integration for any declared host is a hard sync failure.
 
-`sync` does not rewrite OpenCode's global configuration on every invocation. One-time user-level integration wiring is owned by `svibe admin setup opencode`.
+`sync` does not rewrite any host's configuration on every invocation. One-time user-level integration wiring is owned by `svibe admin setup <host>`.
 
 ### 13.5 Transactionality
 
-`svibe sync` must not change the live generated state if synchronization fails.
+`svibe sync` is transactional per host: a failure before publication changes nothing for any host, and publication is atomic per host.
 
 Resolution and snapshot planning may happen in memory.
 
-Filesystem publication uses temporary/staging storage and swaps the complete new snapshot into place only after all preconditions succeed.
+Filesystem publication uses temporary/staging storage and swaps each host's complete new snapshot into place only after all preconditions succeed for every declared host.
 
-If publication cannot complete, the previous generated snapshot remains intact.
+Hosts are published one at a time. If publishing a host fails, hosts already published stay published with matching sync state, and later hosts are not attempted. There is no cross-host rollback; re-running `sync` completes the rest. [Claude Code host integration](claude-code-host-integration.md) D10 is authoritative for what the failing host is left with.
 
 ### 13.6 Locking
 
-The entire sync transaction is protected by an OS-managed advisory file lock.
+Each host's snapshot is protected by its own OS-managed advisory file lock. Sync acquires the lock of every declared host up front, in sorted host-name order, and holds them all for the entire transaction. If any lock is held by another sync, it releases the locks it has already acquired and fails.
 
-Requirements:
+Requirements for each lock:
 
 - lock is held from the beginning of validation through successful publication or failure cleanup;
 - lock ownership is process-scoped;
@@ -784,14 +822,19 @@ Generated output may include a minimal hidden sync-state file containing only wh
 
 It does not cache a redundant full resolution manifest. `svibe resolve --json` remains the source for current resolution details.
 
-`status` may report:
+`status` reports each effective harness separately; each host snapshot keeps its own sync-state file, so freshness is per host. It may report:
 
 - current;
 - stale;
 - invalid;
 - missing integration;
+- per-host registration: whether each host is pointed at its snapshot;
+- drift: a registration or published snapshot for a host the project does not declare, with `svibe init --remove-harness <name>` as the fix;
+- the legacy migration warning, which `sync` also emits, when a legacy OpenCode project has not yet recorded `harnesses: [opencode]`;
 - CLI-version drift relative to generated output;
 - managed-file warnings.
+
+[Claude Code host integration](claude-code-host-integration.md) D1 and D12 define the drift and migration rules.
 
 Staleness is informational state, not necessarily command failure.
 
@@ -1043,7 +1086,7 @@ V1 intentionally does **not** implement:
 - a persistent local daemon;
 - autonomous model execution;
 - a custom agent harness;
-- Claude Code/Codex host adapters;
+- a Codex host adapter;
 - organization scope or organization enforcement;
 - skill inheritance;
 - hard skill dependencies;
@@ -1057,7 +1100,7 @@ V1 intentionally does **not** implement:
 - self-update;
 - a Structured Vibe runtime sandbox;
 - arbitrary execution of bundled skill scripts by `svibe`;
-- a persistent database/cache;
+- a persistent database/cache (ephemeral, deletable per-session host integration state is not one; see 2.4);
 - recursive project-pack discovery;
 - recursive user-pack discovery;
 - multiple project packs;
@@ -1106,7 +1149,7 @@ Expected characteristics:
 
 ### 21.4 Additional hosts
 
-Future adapters may support Claude Code, Codex, or other agent harnesses.
+Future adapters may support Codex or other agent harnesses, alongside OpenCode and Claude Code (section 12).
 
 Adapters should translate Structured Vibe's resolved output into host-native mechanisms rather than move host semantics into the core resolver.
 
@@ -1141,7 +1184,7 @@ validate + resolve
         |
 transactional materialization
         |
-thin OpenCode integration
+thin host integrations
         |
 host-native execution
 ```
