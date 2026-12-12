@@ -427,3 +427,32 @@ func TestInstalledMatchesRelease(t *testing.T) {
 		t.Error("expected installed but not matching")
 	}
 }
+
+func TestOpenCodeSnapshotRoot(t *testing.T) {
+	oc := OpenCode{}
+	if got, want := oc.SnapshotRoot("/repo", "/cfg"), paths.OpenCodeSnapshotDir("/repo"); got != want {
+		t.Errorf("inside a project = %q, want %q", got, want)
+	}
+	want := filepath.Join(paths.FallbackGeneratedDir("/cfg"), "opencode")
+	if got := oc.SnapshotRoot("", "/cfg"); got != want {
+		t.Errorf("outside a project = %q, want %q", got, want)
+	}
+	if got := oc.SnapshotRoot("", ""); got != "" {
+		t.Errorf("with no root at all = %q, want empty", got)
+	}
+}
+
+func TestKnownHostsAreSortedAndLookupable(t *testing.T) {
+	known := Known()
+	for i := range known {
+		if i > 0 && known[i-1].Name() >= known[i].Name() {
+			t.Errorf("Known() not in name order: %s before %s", known[i-1].Name(), known[i].Name())
+		}
+		if h, ok := Lookup(known[i].Name()); !ok || h.Name() != known[i].Name() {
+			t.Errorf("Lookup(%q) failed", known[i].Name())
+		}
+	}
+	if _, ok := Lookup("no-such-host"); ok {
+		t.Error("Lookup found an unknown host")
+	}
+}

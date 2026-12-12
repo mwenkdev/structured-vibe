@@ -15,6 +15,7 @@ import (
 
 	"github.com/mwenkdev/structured-vibe/internal/bd"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
+	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/managed"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
 )
@@ -29,9 +30,15 @@ type Env struct {
 	// describe a constructed installation; production leaves it nil.
 	Manifest managed.Manifest
 
-	// VerifyIntegration overrides the host-integration precondition. Tests
-	// set this to describe an installed host; production leaves it nil.
+	// VerifyIntegration overrides the OpenCode host-integration
+	// precondition. Tests set this to describe an installed host; production
+	// leaves it nil. It applies to OpenCode only; other hosts verify through
+	// their own implementation.
 	VerifyIntegration func() diag.Diagnostics
+
+	// Hosts overrides the project's host set. Tests set this to add a fake
+	// host; production leaves it nil and projectHosts decides.
+	Hosts []hostint.Host
 
 	// BDRunner overrides bd process execution. Tests set this to describe a
 	// fake work graph; production leaves it nil and the real bd binary runs.

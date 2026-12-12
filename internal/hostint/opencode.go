@@ -1,6 +1,7 @@
-// Package hostint owns the OpenCode-specific parts of Structured Vibe:
-// locating the host's config, registering the generated snapshot, and
-// verifying the installed integration.
+// Package hostint owns the host-specific parts of Structured Vibe: locating
+// each host's config, registering the generated snapshot, laying it out, and
+// verifying the installed integration. Each host lives in its own file behind
+// the Host interface (host.go).
 //
 // Host semantics live here rather than in the resolver, so a future adapter
 // translates resolved output into host-native mechanisms without moving host
@@ -17,7 +18,114 @@ import (
 
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
+	"github.com/mwenkdev/structured-vibe/internal/resolve"
+	"github.com/mwenkdev/structured-vibe/internal/sync"
 )
+
+// OpenCodeName is the OpenCode host name.
+const OpenCodeName = "opencode"
+
+// OpenCode is the OpenCode host. Its methods wrap the package functions
+// below, which predate the Host interface and remain its implementation.
+type OpenCode struct{}
+
+var _ Host = OpenCode{}
+
+// Name implements Host.
+func (OpenCode) Name() string { return OpenCodeName }
+
+// SnapshotRoot implements Host.
+func (OpenCode) SnapshotRoot(projectRoot, configHome string) string {
+	if projectRoot != "" {
+		return paths.OpenCodeSnapshotDir(projectRoot)
+	}
+	if configHome == "" {
+		return ""
+	}
+	return filepath.Join(paths.FallbackGeneratedDir(configHome), OpenCodeName)
+}
+
+// SwapUnit implements Host: OpenCode is pointed at the skills directory.
+func (OpenCode) SwapUnit() string { return sync.SkillsDirName }
+
+// StageSnapshot implements Host: one directory per winning skill.
+func (OpenCode) StageSnapshot(dir string, skills []resolve.Resolved) diag.Diagnostics {
+	return sync.CopySkills(dir, skills)
+}
+
+// VerifyIntegration implements Host.
+func (OpenCode) VerifyIntegration(home string) diag.Diagnostics {
+	return VerifyIntegration(home)
+}
+
+// InstallIntegration implements Host. An installation byte-identical to the
+// shipped one is left alone.
+func (OpenCode) InstallIntegration(configHome, home string) (string, bool, diag.Diagnostics) {
+	if matched, present := InstalledMatchesRelease(configHome, home); present && matched {
+		return InstalledPluginPath(home), false, nil
+	}
+	path, d := Install(configHome, home)
+	return path, !d.HasErrors(), d
+}
+
+// IntegrationInstalled implements Host.
+func (OpenCode) IntegrationInstalled(home string) bool {
+	if home == "" {
+		return false
+	}
+	info, err := os.Stat(InstalledPluginPath(home))
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+// Register implements Host by listing the snapshot in skills.paths.
+func (OpenCode) Register(projectRoot string) (string, bool, diag.Diagnostics) {
+	changed, d := RegisterSnapshotPath(projectRoot)
+	cfgPath, _ := FindProjectConfig(projectRoot)
+	return cfgPath, changed, d
+}
+
+// Status implements Host.
+//
+// Integration presence is reported, not enforced: status is read-only, and a
+// missing integration is only fatal when sync tries to publish.
+func (o OpenCode) Status(projectRoot, home string) Status {
+	var st Status
+
+	if home != "" {
+		st.IntegrationPath = InstalledPluginPath(home)
+		st.IntegrationInstalled = o.IntegrationInstalled(home)
+		if !st.IntegrationInstalled {
+			st.Diagnostics.Warnf("status.integration-missing", st.IntegrationPath,
+				"the OpenCode integration is not installed, so capability warnings will "+
+					"not appear in the host; run \"svibe admin setup opencode\"")
+		}
+	}
+
+	if projectRoot != "" {
+		st.Registered = snapshotRegistered(projectRoot)
+		if !st.Registered {
+			st.Diagnostics.Warnf("status.not-registered", projectRoot,
+				"the project OpenCode config does not list %q in skills.paths, so the "+
+					"host will not load the synced snapshot; run \"svibe init\"",
+				paths.OpenCodeSkillsRelPath)
+		}
+		st.Diagnostics.Extend(CheckGlobalSkillsPathsShadowed(home, projectRoot))
+	}
+	return st
+}
+
+// snapshotRegistered reports whether the project config lists the snapshot.
+func snapshotRegistered(projectRoot string) bool {
+	path, exists := FindProjectConfig(projectRoot)
+	if !exists {
+		return false
+	}
+	registered, err := HasSnapshotPath(path)
+	if err != nil {
+		return false
+	}
+	return registered
+}
 
 // ProjectConfigNames are the project config filenames OpenCode accepts, in
 // the order svibe prefers them.

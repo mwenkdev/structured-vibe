@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
 	"sort"
 
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
@@ -13,11 +12,17 @@ import (
 	"github.com/mwenkdev/structured-vibe/internal/paths"
 )
 
-// hostTargets are the host integrations svibe can install.
-//
-// OpenCode is the only v1 host. The list exists so "admin update" with no
-// target can iterate rather than special-casing one name.
-var hostTargets = []string{"opencode"}
+// hostTargets returns the names of the host integrations svibe can install
+// (hostint.Known), so "admin update" with no target iterates them rather than
+// special-casing one name. These are machine-level known hosts, not a
+// project's harnesses.
+func hostTargets() []string {
+	var out []string
+	for _, h := range hostint.Known() {
+		out = append(out, h.Name())
+	}
+	return out
+}
 
 type adminResult struct {
 	Action  string            `json:"action"`
@@ -164,65 +169,53 @@ func runAdminUpdate(e *Env, args []string) error {
 }
 
 // installHost installs or refreshes one host integration.
-func installHost(host, configHome, home string) (adminTargetInfo, diag.Diagnostics) {
+func installHost(name, configHome, home string) (adminTargetInfo, diag.Diagnostics) {
 	var d diag.Diagnostics
-	info := adminTargetInfo{Host: host}
+	info := adminTargetInfo{Host: name}
 
-	switch host {
-	case "opencode":
-		matched, present := hostint.InstalledMatchesRelease(configHome, home)
-		if present && matched {
-			info.Installed = true
-			info.Path = hostint.InstalledPluginPath(home)
-			return info, d
-		}
-
-		path, id := hostint.Install(configHome, home)
-		d.Extend(id)
-		if id.HasErrors() {
-			return info, d
-		}
-		info.Installed = true
-		info.Changed = true
-		info.Path = path
-	default:
-		d.Errorf("admin.unknown-host", "", "unknown host integration %q", host)
+	h, ok := hostint.Lookup(name)
+	if !ok {
+		d.Errorf("admin.unknown-host", "", "unknown host integration %q", name)
+		return info, d
 	}
+
+	path, changed, id := h.InstallIntegration(configHome, home)
+	d.Extend(id)
+	if id.HasErrors() {
+		return info, d
+	}
+	info.Installed = true
+	info.Changed = changed
+	info.Path = path
 	return info, d
 }
 
-func hostInstalled(host, home string) bool {
-	if host != "opencode" || home == "" {
-		return false
-	}
-	info, err := os.Stat(hostint.InstalledPluginPath(home))
-	return err == nil && !info.IsDir() && info.Size() > 0
+func hostInstalled(name, home string) bool {
+	h, ok := hostint.Lookup(name)
+	return ok && h.IntegrationInstalled(home)
 }
 
 // resolveTargets validates requested hosts, defaulting to all known hosts.
 func resolveTargets(requested []string, requireTarget bool) ([]string, error) {
+	known := hostTargets()
 	if len(requested) == 0 {
 		if requireTarget {
-			return nil, fmt.Errorf("admin setup requires a target host: %v", hostTargets)
+			return nil, fmt.Errorf("admin setup requires a target host: %v", known)
 		}
-		out := append([]string(nil), hostTargets...)
+		out := append([]string(nil), known...)
 		sort.Strings(out)
 		return out, nil
 	}
 
 	for _, r := range requested {
 		if !knownHost(r) {
-			return nil, fmt.Errorf("unknown host integration %q; known hosts: %v", r, hostTargets)
+			return nil, fmt.Errorf("unknown host integration %q; known hosts: %v", r, known)
 		}
 	}
 	return requested, nil
 }
 
 func knownHost(name string) bool {
-	for _, h := range hostTargets {
-		if h == name {
-			return true
-		}
-	}
-	return false
+	_, ok := hostint.Lookup(name)
+	return ok
 }

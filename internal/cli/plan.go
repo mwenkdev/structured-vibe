@@ -1,23 +1,19 @@
 package cli
 
 import (
-	"path/filepath"
-
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/env"
 	"github.com/mwenkdev/structured-vibe/internal/fingerprint"
-	"github.com/mwenkdev/structured-vibe/internal/paths"
 	"github.com/mwenkdev/structured-vibe/internal/resolve"
 )
 
 // plan is the shared preparation for sync and status: load the environment,
 // resolve, and compute the fingerprint of the inputs.
 type plan struct {
-	env          *env.Environment
-	resolution   *resolve.Resolution
-	fingerprint  string
-	snapshotRoot string
+	env         *env.Environment
+	resolution  *resolve.Resolution
+	fingerprint string
 }
 
 // buildPlan resolves the environment and computes the input fingerprint.
@@ -49,10 +45,9 @@ func buildPlan(e *Env) (*plan, diag.Diagnostics) {
 	}
 
 	return &plan{
-		env:          environment,
-		resolution:   resolution,
-		fingerprint:  fp,
-		snapshotRoot: snapshotRoot(environment),
+		env:         environment,
+		resolution:  resolution,
+		fingerprint: fp,
 	}, d
 }
 
@@ -74,18 +69,4 @@ func fingerprintInput(r *resolve.Resolution) fingerprint.Input {
 		})
 	}
 	return in
-}
-
-// snapshotRoot is the OpenCode snapshot location for the environment.
-//
-// Inside a Git repository the snapshot is repo-local. Outside one, it falls
-// back to the user config root (architecture 13.2).
-func snapshotRoot(environment *env.Environment) string {
-	if environment.ProjectRoot != "" {
-		return paths.OpenCodeSnapshotDir(environment.ProjectRoot)
-	}
-	if environment.ConfigHome == "" {
-		return ""
-	}
-	return filepath.Join(paths.FallbackGeneratedDir(environment.ConfigHome), "opencode")
 }

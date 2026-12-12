@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
+	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/pack"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
@@ -90,13 +91,7 @@ func runInit(e *Env, args []string) error {
 		res.AlreadyDone = true
 		// Re-running init on an existing pack still repairs host registration,
 		// which is how a user recovers after editing opencode.json by hand.
-		changed, rd := hostint.RegisterSnapshotPath(root)
-		d.Extend(rd)
-		res.Registered = !rd.HasErrors()
-		if changed {
-			cfgPath, _ := hostint.FindProjectConfig(root)
-			res.Created = append(res.Created, cfgPath)
-		}
+		registerHosts(e, root, res, &d)
 		if !out.Emit(!d.HasErrors(), d, res) {
 			return Failure
 		}
@@ -132,26 +127,38 @@ func runInit(e *Env, args []string) error {
 		res.Created = append(res.Created, filepath.Join(root, ".gitignore"))
 	}
 
-	// Point the host at the generated snapshot. Existing entries are
-	// preserved: OpenCode replaces the skills.paths array at the
+	// Point each host at the generated snapshot. For OpenCode, existing
+	// entries are preserved: it replaces the skills.paths array at the
 	// higher-precedence scope rather than merging, so overwriting it would
 	// silently discard paths the user configured.
-	changed, rd := hostint.RegisterSnapshotPath(root)
-	d.Extend(rd)
-	if changed {
-		cfgPath, _ := hostint.FindProjectConfig(root)
-		res.Created = append(res.Created, cfgPath)
-		res.Registered = true
-	} else if !rd.HasErrors() {
-		res.Registered = true
-	}
+	hosts := registerHosts(e, root, res, &d)
 
-	d.Extend(hostint.CheckGlobalSkillsPathsShadowed(homeDir(), root))
+	if hasHost(hosts, hostint.OpenCodeName) {
+		d.Extend(hostint.CheckGlobalSkillsPathsShadowed(homeDir(), root))
+	}
 
 	if !out.Emit(!d.HasErrors(), d, res) {
 		return Failure
 	}
 	return nil
+}
+
+// registerHosts registers every project host and records the result. The
+// snapshot_registered field describes OpenCode; per-host results for other
+// hosts are the D11 harnesses array (sv-bj8.4).
+func registerHosts(e *Env, root string, res *initResult, d *diag.Diagnostics) []hostint.Host {
+	hosts := projectHosts(e, root)
+	for _, h := range hosts {
+		cfgPath, changed, rd := h.Register(root)
+		d.Extend(rd)
+		if changed {
+			res.Created = append(res.Created, cfgPath)
+		}
+		if h.Name() == hostint.OpenCodeName {
+			res.Registered = !rd.HasErrors()
+		}
+	}
+	return hosts
 }
 
 // gitignoreEntry is the path excluded from version control.

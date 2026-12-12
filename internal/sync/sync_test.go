@@ -32,6 +32,16 @@ func srcSkill(t *testing.T, root, name string, files map[string]string) resolve.
 
 func okIntegration() diag.Diagnostics { return diag.Diagnostics{} }
 
+// target is the single OpenCode-shaped host these tests publish to.
+func target(root string) []Target { return targetVerify(root, okIntegration) }
+
+func targetVerify(root string, verify func() diag.Diagnostics) []Target {
+	return []Target{{
+		Name: "opencode", SnapshotRoot: root, SwapUnit: SkillsDirName,
+		Verify: verify, Stage: CopySkills,
+	}}
+}
+
 func TestPublishesSnapshot(t *testing.T) {
 	src := t.TempDir()
 	snapshot := filepath.Join(t.TempDir(), "opencode")
@@ -42,11 +52,10 @@ func TestPublishesSnapshot(t *testing.T) {
 	}}
 
 	res, d := Run(Request{
-		SnapshotRoot:      snapshot,
-		Resolution:        r,
-		Fingerprint:       "fp-1",
-		SvibeVersion:      "1.0.0",
-		VerifyIntegration: okIntegration,
+		Targets:      target(snapshot),
+		Resolution:   r,
+		Fingerprint:  "fp-1",
+		SvibeVersion: "1.0.0",
 	})
 	if d.HasErrors() {
 		t.Fatalf("unexpected errors: %+v", d.Errors())
@@ -86,8 +95,8 @@ func TestCopiesSupportingFiles(t *testing.T) {
 	}}
 
 	if _, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: r, Fingerprint: "fp",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: r, Fingerprint: "fp",
+		SvibeVersion: "1.0.0",
 	}); d.HasErrors() {
 		t.Fatalf("unexpected errors: %+v", d.Errors())
 	}
@@ -112,8 +121,8 @@ func TestDoesNotSymlinkSources(t *testing.T) {
 	r := &resolve.Resolution{Skills: []resolve.Resolved{skill}}
 
 	if _, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: r, Fingerprint: "fp",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: r, Fingerprint: "fp",
+		SvibeVersion: "1.0.0",
 	}); d.HasErrors() {
 		t.Fatal(d.Errors())
 	}
@@ -151,8 +160,8 @@ func TestFailedIntegrationLeavesPreviousSnapshotIntact(t *testing.T) {
 		srcSkill(t, src, "original-skill", map[string]string{"SKILL.md": "v1"}),
 	}}
 	if _, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: first, Fingerprint: "fp-1",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: first, Fingerprint: "fp-1",
+		SvibeVersion: "1.0.0",
 	}); d.HasErrors() {
 		t.Fatal(d.Errors())
 	}
@@ -162,13 +171,13 @@ func TestFailedIntegrationLeavesPreviousSnapshotIntact(t *testing.T) {
 		srcSkill(t, src, "replacement-skill", map[string]string{"SKILL.md": "v2"}),
 	}}
 	res, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: second, Fingerprint: "fp-2",
-		SvibeVersion: "1.0.0",
-		VerifyIntegration: func() diag.Diagnostics {
+		Targets: targetVerify(snapshot, func() diag.Diagnostics {
 			var vd diag.Diagnostics
 			vd.Errorf("hostint.missing", "", "integration not installed")
 			return vd
-		},
+		}),
+		Resolution: second, Fingerprint: "fp-2",
+		SvibeVersion: "1.0.0",
 	})
 	if res != nil || !d.HasErrors() {
 		t.Fatal("sync should have failed")
@@ -201,8 +210,8 @@ func TestFailedCopyLeavesPreviousSnapshotIntact(t *testing.T) {
 		srcSkill(t, src, "original-skill", map[string]string{"SKILL.md": "v1"}),
 	}}
 	if _, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: first, Fingerprint: "fp-1",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: first, Fingerprint: "fp-1",
+		SvibeVersion: "1.0.0",
 	}); d.HasErrors() {
 		t.Fatal(d.Errors())
 	}
@@ -214,8 +223,8 @@ func TestFailedCopyLeavesPreviousSnapshotIntact(t *testing.T) {
 		Dir:    filepath.Join(src, "does-not-exist"),
 	}}}
 	res, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: broken, Fingerprint: "fp-2",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: broken, Fingerprint: "fp-2",
+		SvibeVersion: "1.0.0",
 	})
 	if res != nil || !d.HasErrors() {
 		t.Fatal("sync should have failed")
@@ -234,8 +243,8 @@ func TestReplacesPreviousSnapshotContents(t *testing.T) {
 		srcSkill(t, src, "removed-later", map[string]string{"SKILL.md": "gone"}),
 	}}
 	if _, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: first, Fingerprint: "fp-1",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: first, Fingerprint: "fp-1",
+		SvibeVersion: "1.0.0",
 	}); d.HasErrors() {
 		t.Fatal(d.Errors())
 	}
@@ -244,8 +253,8 @@ func TestReplacesPreviousSnapshotContents(t *testing.T) {
 		srcSkill(t, src, "kept", map[string]string{"SKILL.md": "here"}),
 	}}
 	if _, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: second, Fingerprint: "fp-2",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: second, Fingerprint: "fp-2",
+		SvibeVersion: "1.0.0",
 	}); d.HasErrors() {
 		t.Fatal(d.Errors())
 	}
@@ -277,8 +286,8 @@ func TestHeldLockFailsImmediately(t *testing.T) {
 		srcSkill(t, src, "thing", map[string]string{"SKILL.md": "x"}),
 	}}
 	res, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: r, Fingerprint: "fp",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: r, Fingerprint: "fp",
+		SvibeVersion: "1.0.0",
 	})
 	if res != nil {
 		t.Fatal("sync should have failed while the lock was held")
@@ -299,16 +308,16 @@ func TestIntegrationVerifiedBeforePublication(t *testing.T) {
 		srcSkill(t, src, "thing", map[string]string{"SKILL.md": "x"}),
 	}}
 	Run(Request{
-		SnapshotRoot: snapshot, Resolution: r, Fingerprint: "fp",
-		SvibeVersion: "1.0.0",
-		VerifyIntegration: func() diag.Diagnostics {
+		Targets: targetVerify(snapshot, func() diag.Diagnostics {
 			called = true
 			// Nothing may be published at this point.
 			if _, err := os.Stat(filepath.Join(snapshot, SkillsDirName)); err == nil {
 				t.Error("skills were published before the integration was verified")
 			}
 			return diag.Diagnostics{}
-		},
+		}),
+		Resolution: r, Fingerprint: "fp",
+		SvibeVersion: "1.0.0",
 	})
 	if !called {
 		t.Error("integration verification was skipped")
@@ -323,8 +332,8 @@ func TestNoStagingResiduePersists(t *testing.T) {
 		srcSkill(t, src, "thing", map[string]string{"SKILL.md": "x"}),
 	}}
 	if _, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: r, Fingerprint: "fp",
-		SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: r, Fingerprint: "fp",
+		SvibeVersion: "1.0.0",
 	}); d.HasErrors() {
 		t.Fatal(d.Errors())
 	}
@@ -345,7 +354,7 @@ func TestNoStagingResiduePersists(t *testing.T) {
 }
 
 func TestNilResolutionIsAnError(t *testing.T) {
-	_, d := Run(Request{SnapshotRoot: t.TempDir(), SvibeVersion: "1.0.0"})
+	_, d := Run(Request{Targets: target(t.TempDir()), SvibeVersion: "1.0.0"})
 	if !d.HasErrors() {
 		t.Error("expected an error for a nil resolution")
 	}
@@ -354,8 +363,8 @@ func TestNilResolutionIsAnError(t *testing.T) {
 func TestEmptyResolutionPublishesEmptySnapshot(t *testing.T) {
 	snapshot := filepath.Join(t.TempDir(), "opencode")
 	res, d := Run(Request{
-		SnapshotRoot: snapshot, Resolution: &resolve.Resolution{},
-		Fingerprint: "fp", SvibeVersion: "1.0.0", VerifyIntegration: okIntegration,
+		Targets: target(snapshot), Resolution: &resolve.Resolution{},
+		Fingerprint: "fp", SvibeVersion: "1.0.0",
 	})
 	if d.HasErrors() {
 		t.Fatalf("unexpected errors: %+v", d.Errors())

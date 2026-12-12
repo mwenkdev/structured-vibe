@@ -6,7 +6,6 @@ import (
 
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
-	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/sync"
 )
@@ -51,54 +50,62 @@ func runSync(e *Env, args []string) error {
 		return Failure
 	}
 
-	if p.snapshotRoot == "" {
-		d.Errorf("sync.no-target", "", "cannot determine where to publish the snapshot")
-		out.Emit(false, d, nil)
-		return Failure
+	home := p.env.Home
+	hosts := projectHosts(e, p.env.ProjectRoot)
+
+	var targets []sync.Target
+	for _, h := range hosts {
+		root := h.SnapshotRoot(p.env.ProjectRoot, p.env.ConfigHome)
+		if root == "" {
+			d.Errorf("sync.no-target", "", "cannot determine where to publish the snapshot")
+			out.Emit(false, d, nil)
+			return Failure
+		}
+		targets = append(targets, sync.Target{
+			Name:         h.Name(),
+			SnapshotRoot: root,
+			SwapUnit:     h.SwapUnit(),
+			Verify:       hostVerifier(e, h, home),
+			Stage:        h.StageSnapshot,
+		})
 	}
 
 	// A project-scope skills.paths replaces rather than merges with a global
 	// one, so tell the user before their global skills quietly disappear.
-	d.Extend(hostint.CheckGlobalSkillsPathsShadowed(p.env.Home, p.env.ProjectRoot))
+	if hasHost(hosts, hostint.OpenCodeName) {
+		d.Extend(hostint.CheckGlobalSkillsPathsShadowed(home, p.env.ProjectRoot))
+	}
 
-	home := p.env.Home
 	res, sd := sync.Run(sync.Request{
-		SnapshotRoot:      p.snapshotRoot,
-		Resolution:        p.resolution,
-		Fingerprint:       p.fingerprint,
-		SvibeVersion:      buildinfo.Version,
-		VerifyIntegration: integrationVerifier(e, home),
+		Targets:      targets,
+		Resolution:   p.resolution,
+		Fingerprint:  p.fingerprint,
+		SvibeVersion: buildinfo.Version,
 	})
 	d.Extend(sd)
-	if res == nil {
+	// A publication failure still returns per-host outcomes; rendering them
+	// is the D11 harnesses array (sv-bj8.4). Until then the diagnostics name
+	// the failed and unattempted hosts.
+	if res == nil || sd.HasErrors() {
 		out.Emit(false, d, nil)
 		return Failure
 	}
 
 	result := &syncResult{
-		SnapshotRoot:    res.SnapshotRoot,
-		SkillsDir:       res.SkillsDir,
 		SkillCount:      res.SkillCount,
 		Fingerprint:     res.Fingerprint,
 		SyncedAt:        res.SyncedAt,
 		RestartRequired: true,
+	}
+	if oc := res.Host(hostint.OpenCodeName); oc != nil {
+		result.SnapshotRoot = oc.SnapshotRoot
+		result.SkillsDir = oc.SwapDir
 	}
 
 	if !out.Emit(!d.HasErrors(), d, result) {
 		return Failure
 	}
 	return nil
-}
-
-// integrationVerifier returns the host-integration precondition.
-//
-// A missing or unusable OpenCode integration is a hard sync failure
-// (architecture 13.4). Tests override this to describe an installed host.
-func integrationVerifier(e *Env, home string) func() diag.Diagnostics {
-	if e.VerifyIntegration != nil {
-		return e.VerifyIntegration
-	}
-	return func() diag.Diagnostics { return hostint.VerifyIntegration(home) }
 }
 
 func short(fp string) string {

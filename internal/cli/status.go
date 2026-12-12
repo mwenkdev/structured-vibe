@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
@@ -113,38 +114,28 @@ func runStatus(e *Env, args []string) error {
 	res := &statusResult{
 		ProjectRoot:     p.env.ProjectRoot,
 		ConfigHome:      p.env.ConfigHome,
-		SnapshotRoot:    p.snapshotRoot,
 		SkillCount:      len(p.resolution.Skills),
 		Fingerprint:     p.fingerprint,
 		SvibeVersion:    buildinfo.Version,
 		SnapshotRelPath: paths.OpenCodeSkillsRelPath,
+		State:           stateMissing,
 	}
 
-	res.State = evaluateSnapshot(p.snapshotRoot, p.fingerprint, res)
+	for _, h := range projectHosts(e, p.env.ProjectRoot) {
+		root := h.SnapshotRoot(p.env.ProjectRoot, p.env.ConfigHome)
+		st := h.Status(p.env.ProjectRoot, p.env.Home)
+		d.Extend(st.Diagnostics)
 
-	// Integration presence is reported, not enforced. status is read-only and
-	// a missing integration is only fatal when sync tries to publish.
-	if p.env.Home != "" {
-		path := hostint.InstalledPluginPath(p.env.Home)
-		res.IntegrationPath = path
-		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Size() > 0 {
-			res.IntegrationInstalled = true
-		} else {
-			d.Warnf("status.integration-missing", path,
-				"the OpenCode integration is not installed, so capability warnings will "+
-					"not appear in the host; run \"svibe admin setup opencode\"")
+		// The top-level fields describe OpenCode. Per-host blocks for other
+		// hosts are the D11 harnesses array (sv-bj8.4).
+		if h.Name() != hostint.OpenCodeName {
+			continue
 		}
-	}
-
-	if p.env.ProjectRoot != "" {
-		res.Registered = snapshotRegistered(p.env.ProjectRoot)
-		if !res.Registered {
-			d.Warnf("status.not-registered", p.env.ProjectRoot,
-				"the project OpenCode config does not list %q in skills.paths, so the "+
-					"host will not load the synced snapshot; run \"svibe init\"",
-				paths.OpenCodeSkillsRelPath)
-		}
-		d.Extend(hostint.CheckGlobalSkillsPathsShadowed(p.env.Home, p.env.ProjectRoot))
+		res.SnapshotRoot = root
+		res.State = evaluateSnapshot(root, h.SwapUnit(), p.fingerprint, res)
+		res.IntegrationInstalled = st.IntegrationInstalled
+		res.IntegrationPath = st.IntegrationPath
+		res.Registered = st.Registered
 	}
 
 	// Staleness is informational state, not command failure.
@@ -155,13 +146,12 @@ func runStatus(e *Env, args []string) error {
 }
 
 // evaluateSnapshot classifies the published snapshot against current inputs.
-func evaluateSnapshot(root, want string, res *statusResult) string {
+func evaluateSnapshot(root, swapUnit, want string, res *statusResult) string {
 	if root == "" {
 		return stateMissing
 	}
 
-	skillsDir := sync.SkillsDir(root)
-	if _, err := os.Stat(skillsDir); err != nil {
+	if _, err := os.Stat(filepath.Join(root, swapUnit)); err != nil {
 		return stateMissing
 	}
 
@@ -192,17 +182,4 @@ func evaluateSnapshot(root, want string, res *statusResult) string {
 		return stateStale
 	}
 	return stateCurrent
-}
-
-// snapshotRegistered reports whether the project config lists the snapshot.
-func snapshotRegistered(projectRoot string) bool {
-	path, exists := hostint.FindProjectConfig(projectRoot)
-	if !exists {
-		return false
-	}
-	registered, err := hostint.HasSnapshotPath(path)
-	if err != nil {
-		return false
-	}
-	return registered
 }
