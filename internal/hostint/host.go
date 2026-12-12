@@ -23,9 +23,10 @@ type Host interface {
 	// SwapUnit is the directory inside SnapshotRoot that sync replaces as a
 	// whole on publication.
 	SwapUnit() string
-	// StageSnapshot writes the host's publish layout for the resolved skills
-	// into dir, which exists and is empty.
-	StageSnapshot(dir string, skills []resolve.Resolved) diag.Diagnostics
+	// StageSnapshot writes the host's publish layout into dir, which exists
+	// and is empty. dir is a staging directory; ctx.SwapDir is where it will
+	// be published.
+	StageSnapshot(dir string, ctx PublishContext) diag.Diagnostics
 
 	// VerifyIntegration reports whether the host's machine-level integration
 	// is usable. An error is a hard sync failure (architecture 13.4).
@@ -37,12 +38,26 @@ type Host interface {
 	IntegrationInstalled(home string) bool
 
 	// Register points the host at this project's snapshot. configPath is the
-	// host file that holds the registration; changed reports whether this
-	// call modified it.
+	// host file that holds the registration, or "" when nothing was
+	// registered; changed reports whether this call modified it.
 	Register(projectRoot string) (configPath string, changed bool, d diag.Diagnostics)
 
 	// Status reports the host-specific facts status prints for a project.
 	Status(projectRoot, home string) Status
+}
+
+// PublishContext is what a host needs to lay out one snapshot.
+type PublishContext struct {
+	// Skills are the resolved winning skills, in resolution order.
+	Skills []resolve.Resolved
+	// ProjectRoot is the Git root, or "" outside a project.
+	ProjectRoot string
+	// PackName is the project pack's name.
+	PackName string
+	// SwapDir is the absolute path the staged swap unit is published to.
+	SwapDir string
+	// SvibeVersion is the running svibe version.
+	SvibeVersion string
 }
 
 // Status is a host's contribution to "svibe status".
@@ -58,8 +73,16 @@ type Status struct {
 	Diagnostics diag.Diagnostics
 }
 
-// Known returns every host integration svibe can install, in name order.
+// Known returns every host svibe implements, in name order. Every valid
+// harnesses: entry (pack.KnownHarnesses) has one.
 func Known() []Host {
+	return []Host{ClaudeCode{}, OpenCode{}}
+}
+
+// Administered returns the hosts whose machine-level integration "svibe
+// admin" installs, in name order. Claude Code joins when its user-level hooks
+// are implemented (sv-bj8.11).
+func Administered() []Host {
 	return []Host{OpenCode{}}
 }
 

@@ -46,9 +46,6 @@ type initHarness struct {
 	Registered bool   `json:"registered"`
 	// ConfigPath is the host file holding the registration, when known.
 	ConfigPath string `json:"config_path,omitempty"`
-	// Unsupported reports a declared harness this svibe does not implement
-	// yet, which therefore was not registered.
-	Unsupported bool `json:"unsupported,omitempty"`
 }
 
 func (r *initResult) PrintHuman(w io.Writer) {
@@ -236,7 +233,8 @@ func runInit(e *Env, args []string) error {
 // when OpenCode is not declared.
 func registerHosts(e *Env, root string, declared []string, res *initResult,
 	d *diag.Diagnostics) []hostint.Host {
-	hosts, unsupported := projectHosts(e, declared)
+	hosts, hd := projectHosts(e, declared)
+	d.Extend(hd)
 	res.Harnesses = []initHarness{}
 	for _, h := range hosts {
 		cfgPath, changed, rd := h.Register(root)
@@ -244,19 +242,14 @@ func registerHosts(e *Env, root string, declared []string, res *initResult,
 		if changed {
 			res.Created = append(res.Created, cfgPath)
 		}
-		ok := !rd.HasErrors()
+		// A host that registered nothing reports no config path.
+		ok := !rd.HasErrors() && cfgPath != ""
 		res.Harnesses = append(res.Harnesses, initHarness{
 			Name: h.Name(), Registered: ok, ConfigPath: cfgPath,
 		})
 		if h.Name() == hostint.OpenCodeName {
 			res.Registered = &ok
 		}
-	}
-	// A declared harness this build cannot act on is reported, not fatal
-	// (decision on sv-bj8.4: sync fails, status and init warn).
-	for _, name := range unsupported {
-		unsupportedHarness(d, false, root, name)
-		res.Harnesses = append(res.Harnesses, initHarness{Name: name, Unsupported: true})
 	}
 	return hosts
 }

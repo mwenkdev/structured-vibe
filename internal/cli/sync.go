@@ -3,11 +3,16 @@ package cli
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
+	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
+	"github.com/mwenkdev/structured-vibe/internal/pack"
+	"github.com/mwenkdev/structured-vibe/internal/resolve"
+	"github.com/mwenkdev/structured-vibe/internal/scope"
 	"github.com/mwenkdev/structured-vibe/internal/sync"
 )
 
@@ -103,14 +108,13 @@ func runSync(e *Env, args []string) error {
 	}
 
 	home := p.env.Home
-	hosts, unsupported := projectHosts(e, p.harnesses)
-	for _, name := range unsupported {
-		unsupportedHarness(&d, true, p.env.ProjectRoot, name)
-	}
-	if len(unsupported) > 0 {
+	hosts, hd := projectHosts(e, p.harnesses)
+	d.Extend(hd)
+	if hd.HasErrors() {
 		out.Emit(false, d, nil)
 		return Failure
 	}
+	packName := projectPackName(p)
 
 	var targets []sync.Target
 	for _, h := range hosts {
@@ -125,7 +129,7 @@ func runSync(e *Env, args []string) error {
 			SnapshotRoot: root,
 			SwapUnit:     h.SwapUnit(),
 			Verify:       hostVerifier(e, h, home),
-			Stage:        h.StageSnapshot,
+			Stage:        stager(h, p.env.ProjectRoot, packName, filepath.Join(root, h.SwapUnit())),
 		})
 	}
 
@@ -174,6 +178,33 @@ func runSync(e *Env, args []string) error {
 		return Failure
 	}
 	return nil
+}
+
+// stager adapts a host's layout to the sync transaction's staging step.
+func stager(h hostint.Host, projectRoot, packName, swapDir string) func(string, []resolve.Resolved) diag.Diagnostics {
+	return func(dir string, skills []resolve.Resolved) diag.Diagnostics {
+		return h.StageSnapshot(dir, hostint.PublishContext{
+			Skills:       skills,
+			ProjectRoot:  projectRoot,
+			PackName:     packName,
+			SwapDir:      swapDir,
+			SvibeVersion: buildinfo.Version,
+		})
+	}
+}
+
+// projectPackName is the project pack's name, or the name init would give it
+// when the project has no pack (a legacy OpenCode project).
+func projectPackName(p *plan) string {
+	for _, pk := range p.env.Packs {
+		if pk.Scope == scope.Project {
+			return pk.Manifest.Name
+		}
+	}
+	if p.env.ProjectRoot == "" {
+		return ""
+	}
+	return pack.DeriveName(filepath.Base(p.env.ProjectRoot))
 }
 
 func short(fp string) string {

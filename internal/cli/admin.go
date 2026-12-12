@@ -13,12 +13,12 @@ import (
 )
 
 // hostTargets returns the names of the host integrations svibe can install
-// (hostint.Known), so "admin update" with no target iterates them rather than
+// (hostint.Administered), so "admin update" with no target iterates them rather than
 // special-casing one name. These are machine-level known hosts, not a
 // project's harnesses.
 func hostTargets() []string {
 	var out []string
-	for _, h := range hostint.Known() {
+	for _, h := range hostint.Administered() {
 		out = append(out, h.Name())
 	}
 	return out
@@ -216,6 +216,5 @@ func resolveTargets(requested []string, requireTarget bool) ([]string, error) {
 }
 
 func knownHost(name string) bool {
-	_, ok := hostint.Lookup(name)
-	return ok
+	return contains(hostTargets(), name)
 }

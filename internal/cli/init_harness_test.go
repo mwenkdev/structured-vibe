@@ -52,9 +52,8 @@ type initJSON struct {
 		Migrated          bool     `json:"migrated"`
 		HarnessesChanged  bool     `json:"harnesses_changed"`
 		Harnesses         []struct {
-			Name        string `json:"name"`
-			Registered  bool   `json:"registered"`
-			Unsupported bool   `json:"unsupported"`
+			Name       string `json:"name"`
+			Registered bool   `json:"registered"`
 		} `json:"harnesses"`
 	} `json:"result"`
 }
@@ -376,8 +375,11 @@ func TestClaudeCodeOnlyProjectGetsNoOpenCodeConfig(t *testing.T) {
 			if strings.Contains(got.stderr, "hostint.global-skills-shadowed") {
 				t.Error("global-shadow warning for a project without OpenCode")
 			}
-			if len(r.Result.Harnesses) != 1 || !r.Result.Harnesses[0].Unsupported {
-				t.Errorf("harnesses = %+v, want claude-code reported unsupported", r.Result.Harnesses)
+			// Registration through the claude CLI is sv-bj8.9; until then the
+			// declared harness is reported but not registered.
+			if len(r.Result.Harnesses) != 1 || r.Result.Harnesses[0].Name != "claude-code" ||
+				r.Result.Harnesses[0].Registered {
+				t.Errorf("harnesses = %+v, want claude-code, not registered", r.Result.Harnesses)
 			}
 		})
 	}

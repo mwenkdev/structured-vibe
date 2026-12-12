@@ -18,7 +18,6 @@ import (
 
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
-	"github.com/mwenkdev/structured-vibe/internal/resolve"
 	"github.com/mwenkdev/structured-vibe/internal/sync"
 )
 
@@ -49,8 +48,8 @@ func (OpenCode) SnapshotRoot(projectRoot, configHome string) string {
 func (OpenCode) SwapUnit() string { return sync.SkillsDirName }
 
 // StageSnapshot implements Host: one directory per winning skill.
-func (OpenCode) StageSnapshot(dir string, skills []resolve.Resolved) diag.Diagnostics {
-	return sync.CopySkills(dir, skills)
+func (OpenCode) StageSnapshot(dir string, ctx PublishContext) diag.Diagnostics {
+	return sync.CopySkills(dir, ctx.Skills)
 }
 
 // VerifyIntegration implements Host.

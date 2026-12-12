@@ -61,8 +61,7 @@ type statusResult struct {
 // statusHarness is one harness's status.
 type statusHarness struct {
 	Name string `json:"name"`
-	// State is current, stale, missing, invalid, or unsupported when this
-	// svibe does not implement the harness yet.
+	// State is current, stale, missing, or invalid.
 	State           string `json:"state"`
 	SnapshotRoot    string `json:"snapshot_root,omitempty"`
 	SwapDir         string `json:"swap_dir,omitempty"`
@@ -75,9 +74,6 @@ type statusHarness struct {
 	IntegrationPath      string `json:"integration_path,omitempty"`
 	Registered           bool   `json:"registered"`
 }
-
-// stateUnsupported marks a declared harness this svibe does not implement.
-const stateUnsupported = "unsupported"
 
 func (r *statusResult) openCodeOnly() bool {
 	return len(r.Harnesses) == 1 && r.Harnesses[0].Name == hostint.OpenCodeName
@@ -131,10 +127,6 @@ func (r *statusResult) printHarnesses(w io.Writer) {
 	for _, h := range r.Harnesses {
 		fmt.Fprintf(w, "\nharness:     %s\n", h.Name)
 		fmt.Fprintf(w, "  snapshot:  %s\n", h.State)
-		if h.State == stateUnsupported {
-			fmt.Fprintln(w, "  this svibe does not implement this harness yet")
-			continue
-		}
 		if h.SnapshotRoot != "" {
 			fmt.Fprintf(w, "  path:      %s\n", h.SnapshotRoot)
 		}
@@ -146,8 +138,10 @@ func (r *statusResult) printHarnesses(w io.Writer) {
 		}
 		if h.IntegrationInstalled {
 			fmt.Fprintf(w, "  integration: installed (%s)\n", h.IntegrationPath)
-		} else {
+		} else if administered(h.Name) {
 			fmt.Fprintf(w, "  integration: not installed - run \"svibe admin setup %s\"\n", h.Name)
+		} else {
+			fmt.Fprintln(w, "  integration: not installed")
 		}
 		fmt.Fprintf(w, "  registered: %v\n", h.Registered)
 		if hint == "" && (h.State == stateStale || h.State == stateMissing) {
@@ -155,6 +149,17 @@ func (r *statusResult) printHarnesses(w io.Writer) {
 		}
 	}
 	printSyncHint(w, hint)
+}
+
+// administered reports whether "svibe admin setup" can install the named
+// host's integration, so status only suggests commands that exist.
+func administered(name string) bool {
+	for _, h := range hostint.Administered() {
+		if h.Name() == name {
+			return true
+		}
+	}
+	return false
 }
 
 func printSyncHint(w io.Writer, state string) {
@@ -197,7 +202,12 @@ func runStatus(e *Env, args []string) error {
 		Harnesses:       []statusHarness{},
 	}
 
-	hosts, unsupported := projectHosts(e, p.harnesses)
+	hosts, hd := projectHosts(e, p.harnesses)
+	d.Extend(hd)
+	if hd.HasErrors() {
+		out.Emit(false, d, nil)
+		return Failure
+	}
 	for _, h := range hosts {
 		root := h.SnapshotRoot(p.env.ProjectRoot, p.env.ConfigHome)
 		snap := evaluateSnapshot(root, h.SwapUnit(), p.fingerprint)
@@ -235,10 +245,6 @@ func runStatus(e *Env, args []string) error {
 		res.IntegrationInstalled = &installed
 		res.IntegrationPath = st.IntegrationPath
 		res.Registered = &registered
-	}
-	for _, name := range unsupported {
-		unsupportedHarness(&d, false, p.env.ProjectRoot, name)
-		res.Harnesses = append(res.Harnesses, statusHarness{Name: name, State: stateUnsupported})
 	}
 
 	// Staleness is informational state, not command failure.

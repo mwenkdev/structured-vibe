@@ -330,44 +330,6 @@ func TestStatusWarnsWhenDeclaredSnapshotNotRegistered(t *testing.T) {
 	}
 }
 
-// --- unsupported harness (decision on sv-bj8.4) ------------------------------
-
-// TestUnsupportedHarnessFailsSyncAndWarnsInStatus: a valid harness this build
-// does not implement fails sync before anything is published; status warns.
-func TestUnsupportedHarnessFailsSyncAndWarnsInStatus(t *testing.T) {
-	configHome := t.TempDir()
-	m := newCore(t, configHome, "sv-plan")
-	repo := newRepo(t)
-	writeProjectManifest(t, repo, "harnesses: [opencode, claude-code]\n")
-
-	got := runHost(t, configHome, repo, m, "sync")
-	if got.err == nil || !strings.Contains(got.stderr, "(harness.unsupported)") {
-		t.Fatalf("sync: want harness.unsupported, err=%v\n%s", got.err, got.stderr)
-	}
-	if !strings.Contains(got.stderr, "claude-code") {
-		t.Errorf("the error must name the harness:\n%s", got.stderr)
-	}
-	if _, err := os.Stat(snapshotSkills(repo)); err == nil {
-		t.Error("OpenCode was published although another declared harness is unsupported")
-	}
-
-	got = runHost(t, configHome, repo, m, "status", "--json")
-	if got.err != nil {
-		t.Fatalf("status must only warn: %v\n%s", got.err, got.stderr)
-	}
-	if !strings.Contains(got.stderr, "harness.unsupported") {
-		t.Errorf("status: want harness.unsupported warning:\n%s", got.stderr)
-	}
-	var states []string
-	for _, h := range jsonResult(t, got.stdout)["harnesses"].([]any) {
-		hm := h.(map[string]any)
-		states = append(states, hm["name"].(string)+"="+hm["state"].(string))
-	}
-	if strings.Join(states, ",") != "opencode=missing,claude-code=unsupported" {
-		t.Errorf("harness states = %v", states)
-	}
-}
-
 // --- output (D11) ------------------------------------------------------------
 
 // legacyTopLevel are the top-level keys today's OpenCode output carries.
@@ -459,32 +421,5 @@ func TestNonOpenCodeProjectOmitsOpenCodeFields(t *testing.T) {
 		if names := harnessNames(t, r); strings.Join(names, ",") != fakeHostName {
 			t.Errorf("%s: harnesses = %v", cmd, names)
 		}
-	}
-}
-
-// TestInitWarnsAboutUnsupportedHarness: init reports a declared harness this
-// build does not implement, without failing (decision on sv-bj8.4).
-func TestInitWarnsAboutUnsupportedHarness(t *testing.T) {
-	for _, line := range []string{"harnesses: [claude-code]\n", "harnesses: [opencode, claude-code]\n"} {
-		configHome := t.TempDir()
-		m := newCore(t, configHome, "sv-plan")
-		repo := newRepo(t)
-		writeProjectManifest(t, repo, line)
-
-		got := runHost(t, configHome, repo, m, "init", "--json")
-		if got.err != nil {
-			t.Fatalf("%q: init must only warn: %v\n%s", line, got.err, got.stderr)
-		}
-		if !strings.Contains(got.stderr, "(harness.unsupported)") || !strings.Contains(got.stderr, "claude-code") {
-			t.Errorf("%q: want a harness.unsupported warning naming claude-code:\n%s", line, got.stderr)
-		}
-	}
-
-	// A project declaring only supported harnesses gets no such warning.
-	configHome := t.TempDir()
-	m := newCore(t, configHome, "sv-plan")
-	got := runHost(t, configHome, newHarnessRepo(t), m, "init")
-	if strings.Contains(got.stderr, "harness.unsupported") {
-		t.Errorf("unexpected harness.unsupported warning:\n%s", got.stderr)
 	}
 }

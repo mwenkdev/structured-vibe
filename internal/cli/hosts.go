@@ -7,33 +7,23 @@ import (
 
 // projectHosts maps a project's harness names to host implementations.
 //
-// A valid harness this build does not implement yet (claude-code until
-// sv-bj8.8) is returned in unsupported; callers decide how to report it
-// (decision on sv-bj8.4: sync fails, status and init warn).
-func projectHosts(e *Env, harnesses []string) (hosts []hostint.Host, unsupported []string) {
+// Every valid harness has a host (pack.KnownHarnesses matches hostint.Known,
+// which a test guards), so a name without one is an internal error.
+func projectHosts(e *Env, harnesses []string) ([]hostint.Host, diag.Diagnostics) {
+	var d diag.Diagnostics
 	if e.Hosts != nil {
-		return e.Hosts, nil
+		return e.Hosts, d
 	}
+	var hosts []hostint.Host
 	for _, name := range harnesses {
 		h, ok := hostint.Lookup(name)
 		if !ok {
-			unsupported = append(unsupported, name)
+			d.Errorf("harness.no-host", "", "internal error: harness %q has no host implementation", name)
 			continue
 		}
 		hosts = append(hosts, h)
 	}
-	return hosts, unsupported
-}
-
-// unsupportedHarness reports a declared harness this build cannot act on.
-func unsupportedHarness(d *diag.Diagnostics, fatal bool, root, name string) {
-	msg := "harness %q is declared in the project manifest, but this svibe does not " +
-		"implement it yet"
-	if fatal {
-		d.Errorf("harness.unsupported", root, msg+"; nothing was published", name)
-		return
-	}
-	d.Warnf("harness.unsupported", root, msg, name)
+	return hosts, d
 }
 
 // hasHost reports whether hosts includes the named host.

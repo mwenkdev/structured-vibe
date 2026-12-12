@@ -10,7 +10,6 @@ import (
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/managed"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
-	"github.com/mwenkdev/structured-vibe/internal/resolve"
 	"github.com/mwenkdev/structured-vibe/internal/sync"
 )
 
@@ -31,9 +30,9 @@ func (fakeHost) SnapshotRoot(projectRoot, _ string) string {
 
 func (fakeHost) SwapUnit() string { return "units" }
 
-func (fakeHost) StageSnapshot(dir string, skills []resolve.Resolved) diag.Diagnostics {
+func (fakeHost) StageSnapshot(dir string, ctx hostint.PublishContext) diag.Diagnostics {
 	var d diag.Diagnostics
-	for _, s := range skills {
+	for _, s := range ctx.Skills {
 		if err := os.WriteFile(filepath.Join(dir, s.Name), []byte(s.Name), 0o644); err != nil {
 			d.Errorf("fake.stage", dir, "%v", err)
 		}
