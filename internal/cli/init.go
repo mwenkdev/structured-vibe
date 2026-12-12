@@ -13,7 +13,6 @@ import (
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/pack"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
-	"github.com/mwenkdev/structured-vibe/internal/scope"
 )
 
 // initialVersion is the starting version for a new project pack.
@@ -30,21 +29,32 @@ type initResult struct {
 	// generated snapshot in skills.paths. It is omitted when OpenCode is not
 	// among the hosts init registered (D11, R-16).
 	Registered *bool `json:"snapshot_registered,omitempty"`
-	// Harnesses holds one entry per host init registered (D11).
+	// Harnesses holds one entry per declared harness (D11).
 	Harnesses []initHarness `json:"harnesses"`
+	// DeclaredHarnesses is the project's harnesses: list after this run.
+	DeclaredHarnesses []string `json:"declared_harnesses"`
+	// Migrated reports that this run recorded harnesses: [opencode] for a
+	// legacy OpenCode project (H-06).
+	Migrated bool `json:"migrated"`
+	// HarnessesChanged reports that this run edited the harnesses: line.
+	HarnessesChanged bool `json:"harnesses_changed"`
 }
 
-// initHarness is one host's registration result.
+// initHarness is one declared harness's registration result.
 type initHarness struct {
 	Name       string `json:"name"`
 	Registered bool   `json:"registered"`
 	// ConfigPath is the host file holding the registration, when known.
 	ConfigPath string `json:"config_path,omitempty"`
+	// Unsupported reports a declared harness this svibe does not implement
+	// yet, which therefore was not registered.
+	Unsupported bool `json:"unsupported,omitempty"`
 }
 
 func (r *initResult) PrintHuman(w io.Writer) {
 	if r.AlreadyDone {
 		fmt.Fprintf(w, "project pack already exists at %s\n", r.PackDir)
+		r.printHarnessChange(w)
 		return
 	}
 	fmt.Fprintf(w, "initialized project pack %q (%s)\n", r.PackName, r.Version)
@@ -52,6 +62,7 @@ func (r *initResult) PrintHuman(w io.Writer) {
 	for _, c := range r.Created {
 		fmt.Fprintf(w, "  created %s\n", c)
 	}
+	r.printHarnessChange(w)
 	for _, h := range r.Harnesses {
 		if !h.Registered {
 			continue
@@ -63,18 +74,65 @@ func (r *initResult) PrintHuman(w io.Writer) {
 		fmt.Fprintf(w, "  registered %s (%s)\n", h.Name, h.ConfigPath)
 	}
 	fmt.Fprintf(w, "\nAdd skills under %s\n", filepath.Join(r.PackDir, pack.SkillsDir))
-	fmt.Fprintln(w, "Then run \"svibe sync\" to publish them to OpenCode.")
+	if len(r.DeclaredHarnesses) == 0 {
+		fmt.Fprintln(w, "No harness is configured yet; run \"svibe init --add-harness <name>\" "+
+			"before \"svibe sync\".")
+		return
+	}
+	fmt.Fprintf(w, "Then run \"svibe sync\" to publish them to %s.\n",
+		harnessDisplayNames(r.DeclaredHarnesses))
+}
+
+// printHarnessChange reports an edit to the harnesses: line.
+func (r *initResult) printHarnessChange(w io.Writer) {
+	switch {
+	case r.Migrated:
+		fmt.Fprintf(w, "  recorded %s for the existing OpenCode setup\n",
+			pack.HarnessesLine(r.DeclaredHarnesses))
+	case r.HarnessesChanged && len(r.DeclaredHarnesses) == 0:
+		fmt.Fprintln(w, "  removed the harnesses: line; no harness is configured")
+	case r.HarnessesChanged:
+		fmt.Fprintf(w, "  set %s\n", pack.HarnessesLine(r.DeclaredHarnesses))
+	}
+}
+
+// harnessDisplayNames names harnesses for people, for example "OpenCode and
+// Claude Code".
+func harnessDisplayNames(harnesses []string) string {
+	display := map[string]string{hostint.OpenCodeName: "OpenCode", "claude-code": "Claude Code"}
+	var names []string
+	for _, h := range harnesses {
+		if n, ok := display[h]; ok {
+			names = append(names, n)
+		} else {
+			names = append(names, h)
+		}
+	}
+	switch len(names) {
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " and " + names[1]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + ", and " + names[len(names)-1]
 }
 
 func runInit(e *Env, args []string) error {
 	fs := newFlagSet("init", e.Stderr)
 	asJSON := fs.Bool("json", false, "emit machine-readable JSON on stdout")
+	var adds, removes harnessFlag
+	fs.Var(&adds, "add-harness", "declare a harness for this project (repeatable)")
+	fs.Var(&removes, "remove-harness", "remove a harness from this project (repeatable)")
 	rest, err := parseMixed(fs, args)
 	if err != nil {
 		return &ExitError{Code: 2}
 	}
 	if len(rest) > 0 {
 		fmt.Fprintln(e.Stderr, "svibe: init takes no positional arguments")
+		return &ExitError{Code: 2}
+	}
+	if err := checkHarnessFlags(adds, removes); err != nil {
+		fmt.Fprintln(e.Stderr, "svibe:", err)
 		return &ExitError{Code: 2}
 	}
 
@@ -108,9 +166,13 @@ func runInit(e *Env, args []string) error {
 
 	if _, err := os.Stat(manifestPath); err == nil {
 		res.AlreadyDone = true
+		declared, hd := manageHarnesses(e, root, manifestPath, adds, removes, res)
+		d.Extend(hd)
+		res.DeclaredHarnesses = nonNil(declared)
 		// Re-running init on an existing pack still repairs host registration,
 		// which is how a user recovers after editing opencode.json by hand.
-		registerHosts(e, root, res, &d)
+		// It registers only the declared harnesses.
+		registerHosts(e, root, declared, res, &d)
 		if !out.Emit(!d.HasErrors(), d, res) {
 			return Failure
 		}
@@ -146,11 +208,18 @@ func runInit(e *Env, args []string) error {
 		res.Created = append(res.Created, filepath.Join(root, ".gitignore"))
 	}
 
-	// Point each host at the generated snapshot. For OpenCode, existing
-	// entries are preserved: it replaces the skills.paths array at the
-	// higher-precedence scope rather than merging, so overwriting it would
-	// silently discard paths the user configured.
-	hosts := registerHosts(e, root, res, &d)
+	// Record the project's harnesses: migrate a legacy OpenCode project,
+	// apply the flags, or detect a harness on PATH (D1).
+	declared, hd := manageHarnesses(e, root, manifestPath, adds, removes, res)
+	d.Extend(hd)
+	res.DeclaredHarnesses = nonNil(declared)
+
+	// Point each declared host at the generated snapshot; undeclared hosts
+	// are not touched, so a project without OpenCode gets no opencode.json.
+	// For OpenCode, existing entries are preserved: it replaces the
+	// skills.paths array at the higher-precedence scope rather than merging,
+	// so overwriting it would silently discard paths the user configured.
+	hosts := registerHosts(e, root, declared, res, &d)
 
 	if hasHost(hosts, hostint.OpenCodeName) {
 		d.Extend(hostint.CheckGlobalSkillsPathsShadowed(homeDir(), root))
@@ -162,14 +231,12 @@ func runInit(e *Env, args []string) error {
 	return nil
 }
 
-// initHarnesses are the hosts init registers. Until init manages the
-// harnesses: line (sv-bj8.5), it registers OpenCode as it always has.
-var initHarnesses = []string{hostint.OpenCodeName}
-
-// registerHosts registers every host init acts on and records the result.
-// The top-level snapshot_registered field describes OpenCode.
-func registerHosts(e *Env, root string, res *initResult, d *diag.Diagnostics) []hostint.Host {
-	hosts, _ := projectHosts(e, initHarnesses)
+// registerHosts registers every declared harness and records the result.
+// The top-level snapshot_registered field describes OpenCode and is omitted
+// when OpenCode is not declared.
+func registerHosts(e *Env, root string, declared []string, res *initResult,
+	d *diag.Diagnostics) []hostint.Host {
+	hosts, unsupported := projectHosts(e, declared)
 	res.Harnesses = []initHarness{}
 	for _, h := range hosts {
 		cfgPath, changed, rd := h.Register(root)
@@ -187,28 +254,18 @@ func registerHosts(e *Env, root string, res *initResult, d *diag.Diagnostics) []
 	}
 	// A declared harness this build cannot act on is reported, not fatal
 	// (decision on sv-bj8.4: sync fails, status and init warn).
-	for _, name := range declaredUnsupported(root) {
+	for _, name := range unsupported {
 		unsupportedHarness(d, false, root, name)
+		res.Harnesses = append(res.Harnesses, initHarness{Name: name, Unsupported: true})
 	}
 	return hosts
 }
 
-// declaredUnsupported returns the harnesses the project manifest declares
-// that this build has no host implementation for. It is best effort: a
-// manifest that does not load declares nothing here, and the commands that
-// load it report why.
-func declaredUnsupported(root string) []string {
-	p, _ := pack.Load(paths.ProjectPackDir(root), scope.Project)
-	if p == nil || !p.Manifest.HarnessesDeclared() {
-		return nil
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
 	}
-	var out []string
-	for _, name := range p.Manifest.Harnesses {
-		if _, ok := hostint.Lookup(name); !ok {
-			out = append(out, name)
-		}
-	}
-	return out
+	return list
 }
 
 // gitignoreEntry is the path excluded from version control.

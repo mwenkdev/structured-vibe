@@ -84,6 +84,7 @@ func runHosts(t *testing.T, configHome, cwd string, m managed.Manifest, hosts []
 		Stdout: &out, Stderr: &errw, Cwd: cwd, Manifest: m,
 		VerifyIntegration: func() diag.Diagnostics { return diag.Diagnostics{} },
 		Hosts:             hosts,
+		LookPath:          openCodeOnPath,
 	}
 	err := Run(e, args)
 	return runOutput{stdout: out.String(), stderr: errw.String(), err: err}

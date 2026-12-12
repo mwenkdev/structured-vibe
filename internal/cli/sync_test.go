@@ -23,6 +23,7 @@ func runHost(t *testing.T, configHome, cwd string, m managed.Manifest, args ...s
 	e := &Env{
 		Stdout: &out, Stderr: &errw, Cwd: cwd, Manifest: m,
 		VerifyIntegration: func() diag.Diagnostics { return diag.Diagnostics{} },
+		LookPath:          openCodeOnPath,
 	}
 	err := Run(e, args)
 	return runOutput{stdout: out.String(), stderr: errw.String(), err: err}

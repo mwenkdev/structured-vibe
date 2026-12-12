@@ -40,6 +40,11 @@ type Env struct {
 	// host; production leaves it nil and projectHosts decides.
 	Hosts []hostint.Host
 
+	// LookPath overrides executable lookup for init's harness detection.
+	// Tests set this to describe which hosts are installed; production leaves
+	// it nil and exec.LookPath is used.
+	LookPath func(file string) (string, error)
+
 	// BDRunner overrides bd process execution. Tests set this to describe a
 	// fake work graph; production leaves it nil and the real bd binary runs.
 	BDRunner bd.Runner
