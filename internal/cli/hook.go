@@ -20,12 +20,14 @@ const hookCommand = "hook"
 // never disrupts the host. It always exits 0, writes nothing to stdout except
 // a single {"systemMessage": ...} object when it warns, and swallows every
 // error, including an integrity failure and a panic. Only a malformed
-// command line, which no installed hook produces, is a usage error.
+// command line, which no installed hook produces, fails, and it exits 1 rather
+// than the usual usage code 2: Claude Code treats exit 2 as a blocking error
+// that can stop the prompt or feed stderr to the model.
 func runHook(e *Env, args []string) (err error) {
 	if len(args) != 1 || args[0] != hostint.ClaudeCodeName {
 		fmt.Fprintf(e.Stderr, "svibe: usage: svibe hook %s (run by the Claude Code hooks; reads the event on stdin)\n",
 			hostint.ClaudeCodeName)
-		return &ExitError{Code: 2}
+		return Failure
 	}
 	defer func() {
 		if recover() != nil {

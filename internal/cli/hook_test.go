@@ -391,10 +391,14 @@ func TestHookSwallowsFailures(t *testing.T) {
 }
 
 func TestHookUsage(t *testing.T) {
-	for _, args := range [][]string{{"hook"}, {"hook", "opencode"}, {"hook", "claude-code", "extra"}} {
+	for _, args := range [][]string{{"hook"}, {"hook", "opencode"}, {"hook", "claude-code", "extra"}, {"hook", "--help"}} {
 		got := runCLI(t, t.TempDir(), t.TempDir(), args...)
-		if ee, ok := got.err.(*ExitError); !ok || ee.Code != 2 {
-			t.Errorf("%v: want a usage error, got %v", args, got.err)
+		// Never 2, which Claude Code treats as a blocking error.
+		if ee, ok := got.err.(*ExitError); !ok || ee.Code != 1 {
+			t.Errorf("%v: want exit 1, got %v", args, got.err)
+		}
+		if !strings.Contains(got.stderr, "usage: svibe hook claude-code") || got.stdout != "" {
+			t.Errorf("%v: stdout %q, stderr %q", args, got.stdout, got.stderr)
 		}
 	}
 }
