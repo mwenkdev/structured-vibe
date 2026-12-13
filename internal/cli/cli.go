@@ -22,6 +22,8 @@ import (
 
 // Env carries process context so commands stay testable.
 type Env struct {
+	// Stdin carries hook payloads (svibe hook); nil reads as empty.
+	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
 	Cwd    string
@@ -53,6 +55,11 @@ type Env struct {
 	// BDRunner overrides bd process execution. Tests set this to describe a
 	// fake work graph; production leaves it nil and the real bd binary runs.
 	BDRunner bd.Runner
+
+	// SessionDir overrides where svibe hook keeps per-session state. Tests
+	// set it; production leaves it empty and the OS user cache directory is
+	// used.
+	SessionDir string
 
 	// pre holds diagnostics produced before dispatch, such as managed-file
 	// modification warnings, so commands can surface them in their envelope.
@@ -90,6 +97,7 @@ var commands = []Command{
 	{Name: "status", Summary: "report whether generated output is current", Run: runStatus},
 	{Name: "progress", Summary: "report subtree progress for a bead", Run: runProgress},
 	{Name: "admin", Summary: "install, update, or remove host integrations (setup, update, remove)", Run: runAdmin},
+	{Name: hookCommand, Summary: "handle a host hook event (run by host integrations)", Run: runHook},
 	{Name: "version", Summary: "print the svibe version", Run: runVersion},
 }
 
@@ -120,6 +128,11 @@ func Run(e *Env, args []string) error {
 	for _, c := range commands {
 		if c.Name != args[0] {
 			continue
+		}
+		// A hook must never disrupt its host, so it runs the integrity check
+		// itself and swallows a failure (multi-host spec D5).
+		if c.Name == hookCommand {
+			return c.Run(e, args[1:])
 		}
 		// Integrity is checked before executing any requested command,
 		// deliberately including innocuous ones (architecture 16.2).

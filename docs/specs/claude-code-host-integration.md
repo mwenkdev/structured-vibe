@@ -98,7 +98,13 @@ Anthropic API). Each item is cited by the decisions below.
   `-p` omits `SessionStart.model`, and `--resume --model` fires no switch
   hook.
 - **E4** The transcript's last assistant `message.model` is stale at
-  `PreToolUse` (it reflects the previous turn) and current at `PostToolUse`.
+  `PreToolUse` (it reflects the previous turn). It is stale at `PostToolUse`
+  too: probed again on 2026-12-12 (sv-bj8.10, 5 of 5 runs), the assistant
+  record holding the `Skill` call was not yet in the transcript when the hook
+  started and appeared 57–104 ms later. In a resumed session under sonnet the
+  last record at hook time was the previous turn's haiku. The record carrying
+  the call is identified by the `tool_use` block whose `id` equals the
+  payload's `tool_use_id`.
 - **E5** A plugin from a local `directory` marketplace with a relative
   `./plugin` source loads in place: edits are visible in the next session
   without `claude plugin update`.
@@ -411,8 +417,9 @@ infrastructure, and per-project behavior comes from the repository.
 
 **Why `PostToolUse`, not `PreToolUse`.** The warning is advisory and never
 blocks (11.4), so emitting it as the skill finishes loading costs nothing.
-`PostToolUse` is the only point where the transcript names the model that
-actually issued the call (E4).
+`PostToolUse` carries the `tool_use_id` of the call, so the hook can wait
+briefly for the transcript record of the model that actually issued it (E4,
+D5.5).
 
 **Alternatives considered.** *Ship the hooks inside the snapshot plugin* —
 rejected by the human (2026-12-11) in favor of the established user-scope
@@ -447,8 +454,12 @@ Behavior:
    Strip the `svibe:` prefix before advising. Other skills are not
    svibe-managed and are ignored.
 5. **Model source, by event.**
-   - `PostToolUse`: the last assistant `message.model` in `transcript_path`
-     (current at this point, E4), then session state, then unknown.
+   - `PostToolUse`: the `message.model` of the assistant record whose
+     `tool_use` block has the payload's `tool_use_id`, polling the transcript
+     for at most 1 second because the record is written just after the hook
+     starts (E4); then session state; then unknown. A record from an earlier
+     turn is never used, because after a model change it names the wrong
+     model.
    - `UserPromptExpansion`: session state, then the transcript's last
      assistant model, then unknown. The prompt has not run yet, so the
      transcript can only reflect the previous turn.
@@ -460,7 +471,8 @@ Behavior:
    OpenCode plugin does.
 
 **Transcript caveat.** The transcript format is undocumented. The reader
-takes only `type == "assistant"` records and `message.model`, tolerates
+takes only `type == "assistant"` records, their `message.model`, and the
+`id` of their `message.content` blocks of type `tool_use`; it tolerates
 unparseable lines, and is pinned by a test fixture captured from a real
 session. If the shape changes, the fallback is session state, then unknown,
 which warns rather than silently passing.
@@ -945,3 +957,10 @@ reached this spec is recorded here. Accepted by the human on 2026-12-11.
 | Finding | Severity | Resolution |
 |---|---|---|
 | R-18 D10 said host *k* always keeps its previous snapshot, but a state-rename failure leaves the new tree with an older state file | Major | D10 step 4 distinguishes swap failure, unrestorable swap, and state-rename failure, all reported `failed` with no rollback; the tree/state constraint allows the state-rename stale window |
+
+Execution finding (`sv-bj8.10`, 2026-12-12). Decided by the human on
+2026-12-12.
+
+| Finding | Resolution |
+|---|---|
+| E4 was wrong for `PostToolUse`: the call's assistant record is written 57–104 ms after the hook starts, so "the last assistant record" is the previous turn's model | D5.5 matches the record by `tool_use_id`, polling for at most 1 second, then falls back to session state, then unknown; E4 corrected |
