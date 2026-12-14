@@ -19,6 +19,7 @@ type plan struct {
 }
 
 // buildPlan resolves the environment and computes the input fingerprint.
+// With no effective harness, it returns only the environment and an error.
 func buildPlan(e *Env) (*plan, diag.Diagnostics) {
 	d := e.baseDiags()
 
@@ -31,7 +32,8 @@ func buildPlan(e *Env) (*plan, diag.Diagnostics) {
 	harnesses, hd := effectiveHarnesses(environment, harnessRequiredWarnMigration)
 	d.Extend(hd)
 	if hd.HasErrors() {
-		return nil, d
+		// Status still needs the project location to report undeclared drift.
+		return &plan{env: environment}, d
 	}
 
 	resolution, rd := resolve.Resolve(resolve.Input{

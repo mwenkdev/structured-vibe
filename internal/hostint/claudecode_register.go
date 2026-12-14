@@ -22,8 +22,8 @@ import (
 //
 // svibe registers and removes the plugin only through the claude CLI and
 // never writes Claude settings or ~/.claude/plugins/* itself. It reads the
-// project's .claude/settings.local.json, read-only, to tell what is
-// registered.
+// project's .claude/settings.local.json and queries the claude CLI to verify
+// registration and installation respectively.
 
 // ClaudeRunner runs the claude CLI with the given arguments in dir and
 // returns its combined output. A missing executable is reported as an error
@@ -139,6 +139,33 @@ func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
+// pluginInstalled checks the machine's install state. A local settings entry
+// can survive a lost install record, and the same plugin ID may be installed
+// at a different scope or for another project.
+func (c ClaudeCode) pluginInstalled(projectRoot, name string) (bool, error) {
+	out, err := c.run(projectRoot, "plugin", "list", "--json")
+	if err != nil {
+		return false, errors.New(failure(err, out))
+	}
+	var plugins []struct {
+		ID          string `json:"id"`
+		Scope       string `json:"scope"`
+		ProjectPath string `json:"projectPath"`
+	}
+	if err := json.Unmarshal(out, &plugins); err != nil {
+		return false, fmt.Errorf("cannot read claude plugin list: %w", err)
+	}
+	if plugins == nil {
+		return false, errors.New("cannot read claude plugin list: expected a JSON array")
+	}
+	for _, p := range plugins {
+		if p.ID == pluginKey(name) && p.Scope == "local" && samePath(p.ProjectPath, projectRoot) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // marketplaceDir is this project's published marketplace directory.
 func marketplaceDir(projectRoot string) string {
 	return filepath.Join(ClaudeCode{}.SnapshotRoot(projectRoot, ""), MarketplaceDirName)
@@ -172,10 +199,10 @@ func PublishedHere(projectRoot string) bool {
 
 // shellQuote quotes an argument for the manual commands svibe prints.
 func shellQuote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\"'$`\\&|;<>()*?[]#~") {
+	if s != "" && !strings.ContainsAny(s, " \t\r\n\"'$`\\&|;<>()*?[]{}#~") {
 		return s
 	}
-	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	return doubleQuoteShell(s)
 }
 
 // manualCommands renders claude invocations for a human to run in dir.
@@ -231,13 +258,21 @@ func (c ClaudeCode) Register(projectRoot string) (string, bool, diag.Diagnostics
 		return "", false, d
 	}
 
-	if s, err := readLocalSettings(projectRoot); err == nil && s.current(name, dir) {
-		return settings, false, d
-	}
-
 	cmds := [][]string{
 		{"plugin", "marketplace", "add", dir, "--scope", "local"},
 		{"plugin", "install", pluginKey(name), "--scope", "local"},
+	}
+	if s, err := readLocalSettings(projectRoot); err == nil && s.current(name, dir) {
+		installed, err := c.pluginInstalled(projectRoot, name)
+		if err != nil {
+			d.Warnf("hostint.claude-code.register", projectRoot,
+				"cannot verify the Claude Code plugin installation (%v); %s",
+				err, manualCommands(projectRoot, cmds))
+			return "", false, d
+		}
+		if installed {
+			return settings, false, d
+		}
 	}
 	for i, args := range cmds {
 		if out, err := c.run(projectRoot, args...); err != nil {
@@ -315,9 +350,9 @@ func (ClaudeCode) HasRegistration(projectRoot string) bool {
 }
 
 // Status implements Host. The user-level hooks are reported missing or not
-// current (D4). Registration is current when the published name points at
-// this project's marketplace with the plugin enabled; other svibe-owned
-// entries are stale (D3). All are warnings, never failures.
+// current (D4). Registration needs matching local settings and a local-scope
+// install record; other svibe-owned entries are stale (D3). All are warnings,
+// never failures.
 func (c ClaudeCode) Status(projectRoot, home string) Status {
 	var st Status
 	c.integrationStatus(home, &st)
@@ -334,10 +369,16 @@ func (c ClaudeCode) Status(projectRoot, home string) Status {
 
 	name, published := publishedName(projectRoot)
 	if published {
-		st.Registered = s.current(name, marketplaceDir(projectRoot))
-		if !st.Registered {
+		var installErr error
+		if s.current(name, marketplaceDir(projectRoot)) {
+			st.Registered, installErr = c.pluginInstalled(projectRoot, name)
+		}
+		if installErr != nil {
+			st.Diagnostics.Warnf("status.claude-code.installation-unknown", projectRoot,
+				"cannot verify the Claude Code plugin installation: %v", installErr)
+		} else if !st.Registered {
 			st.Diagnostics.Warnf("status.not-registered", settings,
-				"Claude Code does not have this project's plugin %s registered, so sessions "+
+				"Claude Code does not have this project's plugin %s registered and installed, so sessions "+
 					"will not load the synced skills; run \"svibe init\"", pluginKey(name))
 		}
 	}

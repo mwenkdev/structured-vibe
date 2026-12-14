@@ -48,10 +48,16 @@ func TestWithHarnessesPreservesEveryOtherByte(t *testing.T) {
 			want:   "name: proj\nharnesses: [opencode, claude-code]\nversion: 0.1.0\n",
 		},
 		{
-			name:   "remove the line when the list becomes empty",
+			name:   "record explicit off when the list becomes empty",
 			in:     "name: proj\nharnesses: [opencode]\nversion: 0.1.0\n",
 			values: nil,
-			want:   "name: proj\nversion: 0.1.0\n",
+			want:   "name: proj\nharnesses: []\nversion: 0.1.0\n",
+		},
+		{
+			name:   "insert before the explicit document end",
+			in:     "---\r\nname: proj\r\nversion: 0.1.0\r\n... # end\r\n# trailing comment\r\n",
+			values: []string{"claude-code"},
+			want:   "---\r\nname: proj\r\nversion: 0.1.0\r\nharnesses: [claude-code]\r\n... # end\r\n# trailing comment\r\n",
 		},
 		{
 			name:   "keep CRLF line endings",
@@ -131,5 +137,16 @@ func TestFindHarnessesFieldRejectsNonMapping(t *testing.T) {
 		if _, err := FindHarnessesField([]byte(in)); err == nil {
 			t.Errorf("%q: want an error", in)
 		}
+	}
+}
+
+func TestWithHarnessesRefusesToAppendToFlowMapping(t *testing.T) {
+	raw := []byte("{name: proj, version: 0.1.0}\n")
+	f, err := FindHarnessesField(raw)
+	if err != nil || f.Present || f.Editable {
+		t.Fatalf("field = %+v, err = %v", f, err)
+	}
+	if _, err := f.WithHarnesses(raw, []string{"claude-code"}); err == nil {
+		t.Fatal("cannot append a block key to a flow mapping")
 	}
 }

@@ -47,6 +47,13 @@ func TestHarnessesAbsentIsNotDeclared(t *testing.T) {
 	}
 }
 
+func TestEmptyHarnessListIsExplicitlyDeclared(t *testing.T) {
+	p, d := Load(build(t, baseManifest+"harnesses: []\n", nil), scope.Project)
+	if d.HasErrors() || !p.Manifest.HarnessesDeclared() || len(p.Manifest.Harnesses) != 0 {
+		t.Fatalf("pack = %+v, diagnostics = %v", p, d)
+	}
+}
+
 func TestHarnessesValidation(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -56,7 +63,7 @@ func TestHarnessesValidation(t *testing.T) {
 	}{
 		{"core pack", "harnesses: [opencode]\n", scope.Core, "pack.harnesses.scope"},
 		{"user pack", "harnesses: [opencode]\n", scope.User, "pack.harnesses.scope"},
-		{"empty flow list", "harnesses: []\n", scope.Project, "pack.harnesses.empty"},
+		{"empty list in user pack", "harnesses: []\n", scope.User, "pack.harnesses.scope"},
 		{"null value", "harnesses:\n", scope.Project, "pack.harnesses.empty"},
 		{"duplicate", "harnesses: [opencode, opencode]\n", scope.Project, "pack.harnesses.duplicate"},
 		{"unknown", "harnesses: [opencode, codex]\n", scope.Project, "pack.harnesses.unknown"},

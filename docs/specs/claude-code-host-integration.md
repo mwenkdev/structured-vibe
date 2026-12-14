@@ -152,7 +152,8 @@ harnesses: [opencode, claude-code]
 **Effective harnesses (H-08).** Inside a Git repository, a project's
 effective harness list is:
 
-1. the `harnesses:` line, when present;
+1. the `harnesses:` list, when present; `[]` means none and suppresses
+   legacy detection;
 2. otherwise `[opencode]`, when there is **legacy OpenCode evidence**:
    - `opencode.json` lists the svibe snapshot path in `skills.paths`, or
    - a published OpenCode snapshot exists, meaning its swap unit `skills/`
@@ -209,13 +210,11 @@ as today.
 - Naming a harness in both flags is a usage error.
 - Removing a harness deactivates it (D12); it does not just delete it from
   the list.
-- **Removing the last harness (R-13, H-08)** deactivates it and then deletes
-  the `harnesses:` line rather than writing an empty list. Deactivation has
-  removed the evidence (the registration and the published swap unit), so the
-  project now has no effective harness. Every project command then errors
-  until `svibe init --add-harness` runs, and migration cannot resurrect
-  OpenCode. This is the explicit "off" state. An empty list stays a
-  validation error, so there is exactly one way to express "no harness".
+- **Removing the last harness (sv-5t7)** writes `harnesses: []` and attempts
+  deactivation. This is the explicit off state: leftover OpenCode registration
+  or snapshot files cannot trigger legacy migration or publication, even if
+  cleanup fails. No-flag init leaves the empty list alone. Project commands
+  return `harness.none-configured` until `svibe init --add-harness` runs.
 
 **Initialization with no flag.**
 
@@ -232,10 +231,10 @@ The no-flag case writes the detected harness into the manifest rather than
 leaving it implicit. This makes the choice visible and stops it from
 depending on the machine where `sync` later runs.
 
-**Manifest editing (R-10).** Init edits only the `harnesses:` line, by
-replacing it or appending it, and preserves every other byte of the file. If
-the existing value is not a single-line flow or block list that init can
-replace exactly, init refuses and tells the human the line to write.
+**Manifest editing (R-10).** Init edits only the `harnesses:` field, by
+replacing it or inserting it inside the YAML document, and preserves every
+other byte of the file. If init cannot make the edit in place, it refuses
+and tells the human the line to write.
 
 **Validation.**
 
@@ -243,7 +242,7 @@ replace exactly, init refuses and tells the human the line to write.
   manifests it is a validation error, so it cannot become a hidden user-wide
   setting.
 - Duplicate or unknown entries are validation errors.
-- An empty list is a validation error.
+- An empty list explicitly disables all harnesses. A null value is invalid.
 
 **Fingerprint.** `harnesses:` does not enter the resolution fingerprint: it
 changes where output goes, not which skills win. The fingerprint hashes pack
@@ -354,13 +353,15 @@ claude plugin install svibe@<name> --scope local
   drift detection, and D12 removal all use this one rule. That includes
   entries with a stale hash from before a repository move, which removal
   therefore also cleans up.
-- `svibe status` reports registration by reading
-  `.claude/settings.local.json` (read-only). Registration is current when
-  the entry for the *current* name points at this repository's marketplace
-  directory and `enabledPlugins["svibe@<name>"]` is true. Other svibe-owned
-  entries are reported as stale registrations. Missing, mismatched, or stale
-  registration is a status warning, not a sync failure, mirroring OpenCode's
-  `skills.paths` registration.
+- `svibe status` checks registration by reading `.claude/settings.local.json`
+  and querying `claude plugin list --json`. The *current* name must point at
+  this repository's marketplace directory, `enabledPlugins["svibe@<name>"]`
+  must be true, and the CLI must list a local-scope installation for this
+  repository. Init makes the same check before skipping installation, so it
+  can repair an install record that was lost while local settings survived.
+  Other svibe-owned entries are reported as stale registrations. Missing,
+  mismatched, unverifiable, or stale registration is a status warning, not a
+  sync failure, mirroring OpenCode's `skills.paths` registration.
 - svibe tells the human that a new interactive session must trust the
   workspace before the plugin loads (E7).
 
@@ -387,8 +388,8 @@ infrastructure, and per-project behavior comes from the repository.
 
 - **Command form (R-07).** Each entry's command is
   `"<absolute path of svibe>" hook claude-code`. The executable path is
-  always double-quoted and uses forward slashes on Windows, so paths with
-  spaces work.
+  double-quoted with shell metacharacters escaped and uses forward slashes
+  on Windows, so the default Bash shell passes it literally.
 - **Ownership (R-07).** An entry is svibe-owned when its command parses as a
   double-quoted (or bare) first token whose basename is `svibe` or
   `svibe.exe`, followed by exactly `hook claude-code`. Setup and update add,
@@ -729,7 +730,8 @@ registration for a host that `harnesses:` does not declare:
   ownership rule.
 
 It also warns about a leftover undeclared published snapshot, meaning its
-swap unit exists. A root holding only a lock file is not drift. The warning
+swap unit exists. Status still emits these warnings when it fails with
+`harness.none-configured`. A root holding only a lock file is not drift. The warning
 names
 `svibe init --remove-harness <name>` as the fix. Sync never deletes anything
 for an undeclared host. Removal is always an explicit act.
@@ -776,7 +778,7 @@ implement OpenCode deactivation, `admin remove opencode`, and drift detection
 - New tests cover the exempt commands (`init`, `admin`, `version`, and
   `hook`), which still run when no harness is configured.
 - New tests cover `harnesses:` validation, including rejection in core and
-  user packs and rejection of duplicate, unknown, or empty lists.
+  user packs and rejection of duplicate or unknown entries.
 - New tests cover legacy migration:
   - a project with an `opencode.json` registration or a published OpenCode
     snapshot, and no `harnesses:` line, gains `harnesses: [opencode]` on any
@@ -801,9 +803,9 @@ implement OpenCode deactivation, `admin remove opencode`, and drift detection
 - `--remove-harness opencode` removes only the svibe `skills.paths` entry,
   the swap unit, and the state file, keeps the root and lock file, and is
   idempotent (R-11).
-- Removing the last harness deletes the line, and later project commands
-  return `harness.none-configured` rather than migrating back to
-  `[opencode]` (R-13).
+- Removing the last harness records `harnesses: []`, and later project
+  commands return `harness.none-configured` rather than migrating back to
+  `[opencode]`, even after incomplete cleanup (sv-5t7).
 - Status reports an undeclared OpenCode registration. A root holding only a
   lock file is not drift.
 - With OpenCode not an effective harness, JSON output omits the

@@ -32,12 +32,12 @@ type HarnessesField struct {
 	Present bool
 	// Values are the listed names, as YAML reads them.
 	Values []string
-	// Editable reports whether the field can be replaced or removed exactly.
-	// An absent field is always editable: the line is appended.
+	// Editable reports whether the field can be updated in place.
+	// An absent field can be inserted in a top-level block mapping.
 	Editable bool
 
-	// start and end delimit the field's bytes, including the trailing line
-	// ending, when Present and Editable.
+	// start and end delimit the field's bytes, including its trailing line
+	// ending, or are both the insertion offset for an absent field.
 	start, end int
 	// eol is the line ending used when writing.
 	eol string
@@ -52,7 +52,7 @@ var (
 // FindHarnessesField locates the harnesses: field. It fails only when the
 // manifest is not a YAML mapping it can read at all.
 func FindHarnessesField(raw []byte) (HarnessesField, error) {
-	f := HarnessesField{eol: "\n"}
+	f := HarnessesField{eol: "\n", start: len(raw), end: len(raw)}
 	if bytes.Contains(raw, []byte("\r\n")) {
 		f.eol = "\r\n"
 	}
@@ -81,7 +81,23 @@ func FindHarnessesField(raw []byte) (HarnessesField, error) {
 		}
 	}
 	if key == nil {
+		if root.Style&yaml.FlowStyle != 0 || root.Column != 1 {
+			return f, nil
+		}
 		f.Editable = true
+		// A top-level marker after the mapping ends the current document.
+		// Insert before it, preserving it and any following content.
+		for i, line := range splitLines(raw) {
+			if i < root.Line {
+				continue
+			}
+			text := string(line.text)
+			if (strings.HasPrefix(text, "...") || strings.HasPrefix(text, "---")) &&
+				(len(text) == 3 || strings.ContainsRune(" \t\r", rune(text[3]))) {
+				f.start, f.end = line.start, line.start
+				break
+			}
+		}
 		return f, nil
 	}
 
@@ -141,34 +157,25 @@ func HarnessesLine(values []string) string {
 }
 
 // WithHarnesses returns raw with the harnesses: field set to values. An empty
-// values removes the field, since an empty list is invalid. The field must be
-// Editable.
+// list explicitly disables every harness. The field must be Editable.
 func (f HarnessesField) WithHarnesses(raw []byte, values []string) ([]byte, error) {
 	if !f.Editable {
 		return nil, errors.New("the harnesses: field cannot be edited exactly")
 	}
 
-	line := ""
-	if len(values) > 0 {
-		line = HarnessesLine(values) + f.eol
-	}
-
 	var out bytes.Buffer
-	if f.Present {
-		out.Write(raw[:f.start])
-		out.WriteString(line)
-		out.Write(raw[f.end:])
-		return out.Bytes(), nil
-	}
-
-	out.Write(raw)
-	if line == "" {
-		return out.Bytes(), nil
-	}
-	if len(raw) > 0 && !bytes.HasSuffix(raw, []byte("\n")) {
+	out.Write(raw[:f.start])
+	if !f.Present && f.start > 0 && raw[f.start-1] != '\n' {
 		out.WriteString(f.eol)
 	}
-	out.WriteString(line)
+	out.WriteString(HarnessesLine(values) + f.eol)
+	out.Write(raw[f.end:])
+
+	// The edit must be visible to the same parser that will consume it.
+	updated, err := FindHarnessesField(out.Bytes())
+	if err != nil || !updated.Present || !sameStrings(updated.Values, values) {
+		return nil, errors.New("cannot place the harnesses: field in the manifest document")
+	}
 	return out.Bytes(), nil
 }
 

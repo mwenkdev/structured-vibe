@@ -210,7 +210,7 @@ func TestRemoveLastHarnessUnderHeldLockChangesNothing(t *testing.T) {
 	if len(deact) != 1 || deact[0] != (deactivatedJSON{"opencode", true, true}) {
 		t.Fatalf("deactivated = %+v", deact)
 	}
-	if _, present := declared(t, repo); present || hostint.HasLegacyEvidence(repo) {
+	if values, present := declared(t, repo); !present || len(values) != 0 || hostint.HasLegacyEvidence(repo) {
 		t.Error("the retry did not reach the off state")
 	}
 }
@@ -400,8 +400,8 @@ func TestRemoveHarnessWithUnparseableConfig(t *testing.T) {
 	}
 }
 
-// TestRemoveLastHarnessIsTheOffState: removing the only harness deletes the
-// line, and nothing migrates the project back to [opencode] (H-08, R-13).
+// TestRemoveLastHarnessIsTheOffState: removing the only harness records
+// explicit off, and nothing can auto-detect OpenCode again.
 func TestRemoveLastHarnessIsTheOffState(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
@@ -423,8 +423,8 @@ func TestRemoveLastHarnessIsTheOffState(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("remove: %v\n%s", got.err, got.stderr)
 	}
-	if _, present := declared(t, repo); present {
-		t.Error("removing the last harness must delete the harnesses: line")
+	if values, present := declared(t, repo); !present || len(values) != 0 {
+		t.Error("removing the last harness must write harnesses: []")
 	}
 	if hostint.HasLegacyEvidence(repo) {
 		t.Error("deactivation left legacy OpenCode evidence behind")
@@ -434,9 +434,37 @@ func TestRemoveLastHarnessIsTheOffState(t *testing.T) {
 	}
 
 	// A later init does not migrate it back.
-	again := runInitWith(t, configHome, repo, m, lookup(), "init", "--json")
+	again := runInitWith(t, configHome, repo, m, lookup("opencode"), "init", "--json")
 	if r := parseInit(t, again).Result; r.Migrated || len(r.DeclaredHarnesses) != 0 {
 		t.Errorf("init resurrected a harness: %+v", r)
+	}
+}
+
+func TestPartialRemovalCannotResurrectOpenCode(t *testing.T) {
+	configHome := t.TempDir()
+	m := newCore(t, configHome, "sv-plan")
+	repo := newRepo(t)
+	run := func(args ...string) runOutput { return runHost(t, configHome, repo, m, args...) }
+	for _, args := range [][]string{{"init", "--add-harness", "opencode"}, {"sync"}} {
+		if got := run(args...); got.err != nil {
+			t.Fatalf("%v: %v\n%s", args, got.err, got.stderr)
+		}
+	}
+	// Legacy detection can read skills.paths without decoding the unrelated
+	// number, while the lossless removal path refuses to rewrite this config.
+	cfg := `{"skills":{"paths":["` + paths.OpenCodeSkillsRelPath + `"]},"unrelated":1e400}`
+	if err := os.WriteFile(filepath.Join(repo, "opencode.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := parseDeactivated(t, run("init", "--remove-harness", "opencode", "--json")); len(got) != 1 || got[0] != (deactivatedJSON{"opencode", false, true}) {
+		t.Fatalf("partial removal = %+v", got)
+	}
+	if !hostint.HasLegacyEvidence(repo) {
+		t.Fatal("test setup should leave detectable OpenCode registration behind")
+	}
+	expectNoneConfigured(t, "sync", run("sync"))
+	if sync.Published(paths.OpenCodeSnapshotDir(repo), sync.SkillsDirName) {
+		t.Fatal("sync republished the removed harness")
 	}
 }
 

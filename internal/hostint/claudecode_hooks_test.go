@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -318,6 +320,32 @@ func TestOwnedHookCommand(t *testing.T) {
 	}
 	if c := HookCommand(`C:\Program Files\svibe\svibe.exe`); !OwnedHookCommand(c) {
 		t.Errorf("HookCommand output not owned: %s", c)
+	}
+}
+
+func TestHookCommandRunsLiteralExecutablePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture is a POSIX shell script")
+	}
+	shell, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("Bash not installed")
+	}
+	dir := filepath.Join(t.TempDir(), "path with spaces $SVIBE_TEST \"quotes\" \\ and `ticks`")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "svibe")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := HookCommand(path)
+	if !OwnedHookCommand(command) {
+		t.Fatalf("generated hook is not owned: %q", command)
+	}
+	out, err := exec.Command(shell, "-c", command).CombinedOutput()
+	if err != nil || string(out) != "hook\nclaude-code\n" {
+		t.Fatalf("hook invocation: %v\n%s", err, out)
 	}
 }
 

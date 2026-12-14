@@ -116,7 +116,7 @@ func (r *initResult) printHarnessChange(w io.Writer) {
 		fmt.Fprintf(w, "  recorded %s for the existing OpenCode setup\n",
 			pack.HarnessesLine(r.DeclaredHarnesses))
 	case r.HarnessesChanged && len(r.DeclaredHarnesses) == 0:
-		fmt.Fprintln(w, "  removed the harnesses: line; no harness is configured")
+		fmt.Fprintln(w, "  set harnesses: []; no harness is configured")
 	case r.HarnessesChanged:
 		fmt.Fprintf(w, "  set %s\n", pack.HarnessesLine(r.DeclaredHarnesses))
 	}

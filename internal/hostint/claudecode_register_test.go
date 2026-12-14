@@ -77,10 +77,31 @@ func TestRegisterRunsTheCLIAtLocalScope(t *testing.T) {
 		t.Error("HasRegistration should see the owned entry")
 	}
 
-	// A current registration is left alone: no claude invocation at all.
+	// A current registration is left alone after a read-only install check.
 	fake.Calls = nil
-	if _, changed, d := cc.Register(repo); changed || len(d) > 0 || len(fake.Calls) > 0 {
+	if _, changed, d := cc.Register(repo); changed || len(d) > 0 || strings.Join(fake.Calls, "\n") != repo+": plugin list --json" {
 		t.Fatalf("re-register: changed=%v diags=%s calls=%v", changed, codes(d), fake.Calls)
+	}
+}
+
+func TestRegistrationRepairsMissingInstallRecord(t *testing.T) {
+	repo := t.TempDir()
+	name := publishMarketplace(t, repo, "proj")
+	fake := claudefake.New()
+	cc := ClaudeCode{Runner: fake.Run}
+	if _, changed, d := cc.Register(repo); !changed || len(d) != 0 {
+		t.Fatalf("register: changed=%v diagnostics=%v", changed, d)
+	}
+	delete(fake.Installed[repo], pluginKey(name))
+	if st := cc.Status(repo, ""); st.Registered || codes(st.Diagnostics) != "warning:status.not-registered" {
+		t.Fatalf("missing install: %+v", st)
+	}
+	if _, changed, d := cc.Register(repo); !changed || len(d) != 0 || !fake.Installed[repo][pluginKey(name)] {
+		t.Fatalf("repair: changed=%v diagnostics=%v installs=%v", changed, d, fake.Installed)
+	}
+	fake.Fail = "plugin list"
+	if st := cc.Status(repo, ""); st.Registered || codes(st.Diagnostics) != "warning:status.claude-code.installation-unknown" {
+		t.Fatalf("unverifiable install: %+v", st)
 	}
 }
 
@@ -180,7 +201,7 @@ func TestDeactivateRemovesEveryOwnedRegistration(t *testing.T) {
 	all["model"] = "keep-me"
 	writeLocalSettings(t, repo, all)
 
-	if got := codes((ClaudeCode{}).Status(repo, "").Diagnostics); got != "warning:status.stale-registration" {
+	if got := codes(cc.Status(repo, "").Diagnostics); got != "warning:status.stale-registration" {
 		t.Errorf("status warnings = %s, want one stale registration", got)
 	}
 

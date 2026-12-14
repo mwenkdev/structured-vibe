@@ -53,11 +53,37 @@ func UserSettingsPath(home string) string {
 	return filepath.Join(home, ".claude", "settings.json")
 }
 
-// HookCommand is the command svibe installs: the executable path,
-// double-quoted and with forward slashes so paths with spaces work on every
-// platform, followed by "hook claude-code" (R-07).
+// HookCommand is the command svibe installs: a literal shell argument for
+// the executable path, followed by "hook claude-code" (R-07).
 func HookCommand(executable string) string {
-	return `"` + filepath.ToSlash(executable) + `" hook ` + ClaudeCodeName
+	return doubleQuoteShell(filepath.ToSlash(executable)) + " hook " + ClaudeCodeName
+}
+
+// The hook uses Claude Code's default Bash shell, including Git Bash on
+// Windows. Double-quoted Bash words still need these four characters escaped.
+var shellEscapes = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`")
+
+func doubleQuoteShell(arg string) string {
+	return `"` + shellEscapes.Replace(arg) + `"`
+}
+
+// quotedHookExecutable reads the first double-quoted word without expanding
+// it. Unescaped backslashes before ordinary characters are left alone, so
+// ownership also recognizes older Windows-style hook paths.
+func quotedHookExecutable(s string) (exe, rest string, ok bool) {
+	var b strings.Builder
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '"':
+			return b.String(), s[i+1:], true
+		case '\\':
+			if i+1 < len(s) && strings.ContainsRune("\\\"$`", rune(s[i+1])) {
+				i++
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return "", "", false
 }
 
 // OwnedHookCommand reports whether a hook command is svibe-owned: a
@@ -67,11 +93,11 @@ func OwnedHookCommand(command string) bool {
 	s := strings.TrimSpace(command)
 	var exe, rest string
 	if strings.HasPrefix(s, `"`) {
-		end := strings.Index(s[1:], `"`)
-		if end < 0 {
+		var ok bool
+		exe, rest, ok = quotedHookExecutable(s)
+		if !ok {
 			return false
 		}
-		exe, rest = s[1:1+end], s[2+end:]
 		if rest != "" && rest[0] != ' ' && rest[0] != '\t' {
 			return false
 		}

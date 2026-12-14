@@ -142,8 +142,8 @@ func LoadWithOptions(root string, sc scope.Scope, opts Options) (*Pack, diag.Dia
 // parseHarnesses reads and validates the optional harnesses: field.
 //
 // Rules (D1): the field is valid only in the project pack; it must be a
-// non-empty list of known, distinct harness names. An empty list is an error
-// so that removing the line is the only way to express "no harness".
+// list of known, distinct harness names. An empty list explicitly disables
+// all harnesses, unlike an absent field that allows legacy detection.
 func parseHarnesses(raw []byte, sc scope.Scope, path string, d *diag.Diagnostics) ([]string, bool) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) == 0 {
@@ -175,16 +175,12 @@ func parseHarnesses(raw []byte, sc scope.Scope, path string, d *diag.Diagnostics
 	switch {
 	case val.Kind == yaml.ScalarNode && val.Tag == "!!null":
 		d.Errorf("pack.harnesses.empty", path,
-			"harnesses: must list at least one harness; to configure no harness, remove the line")
+			"harnesses: must be a list; use \"harnesses: []\" to configure no harness")
 		return nil, true
 	case val.Kind != yaml.SequenceNode:
 		d.Errorf("pack.harnesses.invalid", path,
 			"harnesses: must be a list, for example \"harnesses: [opencode]\"; valid harnesses: %s",
 			valid)
-		return nil, true
-	case len(val.Content) == 0:
-		d.Errorf("pack.harnesses.empty", path,
-			"harnesses: must list at least one harness; to configure no harness, remove the line")
 		return nil, true
 	}
 

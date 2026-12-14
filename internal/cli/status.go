@@ -189,6 +189,9 @@ func runStatus(e *Env, args []string) error {
 
 	p, d := buildPlan(e)
 	if p == nil || d.HasErrors() {
+		if p != nil {
+			d.Extend(undeclaredDrift(e.knownHosts(), p.env.ProjectRoot, p.env.ConfigHome, p.harnesses))
+		}
 		out.Emit(false, d, nil)
 		return Failure
 	}

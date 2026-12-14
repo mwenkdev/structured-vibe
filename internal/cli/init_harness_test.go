@@ -213,11 +213,11 @@ func TestHarnessFlagsAreRepeatableAndEditTheList(t *testing.T) {
 		t.Error("removing an undeclared harness edited the manifest")
 	}
 
-	// Removing the last one deletes the line rather than writing [].
+	// Removing the last one explicitly records an empty list.
 	r := parseInit(t, runInitWith(t, configHome, repo, m, lookup(), "init", "--json",
 		"--remove-harness", "claude-code"))
-	if _, present := declared(t, repo); present {
-		t.Errorf("line still present after removing the last harness:\n%s",
+	if values, present := declared(t, repo); !present || len(values) != 0 {
+		t.Errorf("expected explicit off after removing the last harness:\n%s",
 			readFile(t, manifestPathOf(repo)))
 	}
 	if len(r.Result.DeclaredHarnesses) != 0 || !r.Result.HarnessesChanged {

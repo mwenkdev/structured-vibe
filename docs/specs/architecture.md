@@ -275,7 +275,7 @@ Outside a Git repository:
 
 Inside a Git repository, the hosts a project publishes to are its **effective harnesses**:
 
-1. the project manifest's `harnesses:` field (7.3), when present;
+1. the project manifest's `harnesses:` field (7.3), when present, with `[]` explicitly disabling all harnesses;
 2. otherwise `[opencode]`, when there is legacy OpenCode evidence: the project `opencode.json` lists the svibe snapshot path, or a published OpenCode snapshot (its `skills/` directory) exists;
 3. otherwise none. Project commands (`sync`, `status`, `resolve`, `validate`, `advise`) then fail with `harness.none-configured`.
 
@@ -343,7 +343,7 @@ Rules:
 
 `source` does not trigger installation, cloning, update checks, or network access in v1.
 
-`harnesses` is the only field that is not pack metadata. It lists the hosts this project publishes to, for example `harnesses: [opencode, claude-code]`. Valid entries are `opencode` and `claude-code`. The field is a validation error in core and user pack manifests, so it cannot become a hidden user-wide setting. Duplicate or unknown entries and an empty list are also validation errors. It changes where output goes, not which skills win, so it does not enter the sync fingerprint. See section 6 and [Claude Code host integration](claude-code-host-integration.md) D1.
+`harnesses` is the only field that is not pack metadata. It lists the hosts this project publishes to, for example `harnesses: [opencode, claude-code]`. Valid entries are `opencode` and `claude-code`. The field is a validation error in core and user pack manifests, so it cannot become a hidden user-wide setting. Duplicate or unknown entries are also validation errors. It changes where output goes, not which skills win, so it does not enter the sync fingerprint. See section 6 and [Claude Code host integration](claude-code-host-integration.md) D1.
 
 ### 7.4 User pack discovery
 

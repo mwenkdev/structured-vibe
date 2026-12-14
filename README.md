@@ -211,8 +211,10 @@ To stop using a harness in one repository:
 svibe init --remove-harness claude-code
 ```
 
-This removes it from `harnesses:`, along with its registration and published
-skills. Other repositories are unaffected.
+This removes it from `harnesses:` and cleans up its registration and published
+skills. Removing the last harness leaves `harnesses: []`, so the repository
+stays off until you explicitly add a harness again. Other repositories are
+unaffected.
 
 To remove the integration from the machine:
 

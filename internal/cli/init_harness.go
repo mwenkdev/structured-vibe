@@ -62,8 +62,8 @@ func (e *Env) lookPath(file string) (string, error) {
 //  1. Legacy migration: with no line and legacy OpenCode evidence, the line
 //     becomes [opencode] before any flag applies.
 //  2. Flags: --add-harness and --remove-harness edit the list, starting from
-//     an empty list when there is no line. Removing the last entry removes
-//     the line, because an empty list is invalid.
+//     an empty list when there is no line. Removing the last entry writes an
+//     explicit empty list, which disables legacy fallback even if cleanup fails.
 //  3. No flags and still no line: detect opencode, then claude, on PATH, or
 //     warn that none was found.
 //
@@ -107,7 +107,7 @@ func manageHarnesses(e *Env, root, manifestPath string, adds, removes []string,
 			}
 		}
 		values = kept
-		present = len(values) > 0
+		present = present || len(values) > 0
 	case !present:
 		for _, c := range detectionOrder {
 			if _, err := e.lookPath(c.executable); err == nil {
@@ -132,13 +132,9 @@ func manageHarnesses(e *Env, root, manifestPath string, adds, removes []string,
 	}
 
 	if !field.Editable {
-		want := "remove the harnesses: line"
-		if len(values) > 0 {
-			want = fmt.Sprintf("set it to %q", pack.HarnessesLine(values))
-		}
 		d.Errorf("init.harnesses.uneditable", manifestPath,
-			"the harnesses: field is not a single-line list or a plain block list, so svibe "+
-				"will not rewrite it; edit the manifest by hand and %s", want)
+			"the harnesses: field cannot be edited in place; edit the manifest by hand and set %q",
+			pack.HarnessesLine(values))
 		res.Migrated = false
 		return field.Values, d
 	}

@@ -103,10 +103,10 @@ func TestInitAddClaudeCodeSyncsAndRegisters(t *testing.T) {
 		t.Errorf("unexpected registration warnings: %s", w)
 	}
 
-	// Re-running init changes nothing and runs no claude command.
+	// Re-running init verifies the install without changing it.
 	fake.Calls = nil
 	again := runClaude(t, configHome, repo, m, fake, nil, "init")
-	if again.err != nil || len(fake.Calls) > 0 {
+	if again.err != nil || strings.Join(fake.Calls, "\n") != repo+": plugin list --json" {
 		t.Fatalf("re-init: err=%v calls=%v\n%s", again.err, fake.Calls, again.stderr)
 	}
 	if !strings.Contains(again.stdout, "trust the workspace") {
@@ -277,14 +277,34 @@ func TestRemoveLastHarnessClaudeCode(t *testing.T) {
 	if got := run("init", "--remove-harness", "claude-code"); got.err != nil {
 		t.Fatalf("remove: %v\n%s", got.err, got.stderr)
 	}
-	if _, present := declared(t, repo); present {
-		t.Error("the harnesses: line should be gone")
+	if values, present := declared(t, repo); !present || len(values) != 0 {
+		t.Error("removing the last harness must write harnesses: []")
 	}
 	if len(fake.Global) != 0 {
 		t.Errorf("machine-global marketplaces left: %v", fake.Global)
 	}
 	for _, cmd := range []string{"sync", "status", "resolve"} {
 		expectNoneConfigured(t, cmd, run(cmd))
+	}
+}
+
+func TestStatusReportsDriftWithoutAnEffectiveHarness(t *testing.T) {
+	configHome := t.TempDir()
+	m := newCore(t, configHome, "sv-plan")
+	repo := newRepo(t)
+	setupHome(t)
+	fake := claudefake.New()
+	run := func(args ...string) runOutput { return runClaude(t, configHome, repo, m, fake, nil, args...) }
+	if got := run("init", "--add-harness", "claude-code"); got.err != nil {
+		t.Fatalf("init: %v\n%s", got.err, got.stderr)
+	}
+	writeProjectManifest(t, repo, "") // hand edit leaving both artifacts behind
+	got := run("status", "--json")
+	expectNoneConfigured(t, "status", got)
+	for _, want := range []string{"status.undeclared-registration", "status.undeclared-snapshot", "svibe init --remove-harness claude-code"} {
+		if !strings.Contains(got.stderr, want) {
+			t.Errorf("status missing %q:\n%s", want, got.stderr)
+		}
 	}
 }
 

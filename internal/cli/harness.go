@@ -35,13 +35,18 @@ func effectiveHarnesses(environment *env.Environment, check harnessCheck) ([]str
 		return []string{hostint.OpenCodeName}, d
 	}
 
+	var declared bool
 	for _, p := range environment.Packs {
 		if p.Scope == scope.Project && p.Manifest.HarnessesDeclared() {
-			return p.Manifest.Harnesses, d
+			declared = true
+			if len(p.Manifest.Harnesses) > 0 {
+				return p.Manifest.Harnesses, d
+			}
+			break
 		}
 	}
 
-	if hostint.HasLegacyEvidence(root) {
+	if !declared && hostint.HasLegacyEvidence(root) {
 		if check == harnessRequiredWarnMigration {
 			d.Warnf("harness.migration-needed", root,
 				"this project uses OpenCode but does not record it; run \"svibe init\" "+

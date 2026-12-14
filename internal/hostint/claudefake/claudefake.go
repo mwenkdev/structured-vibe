@@ -30,10 +30,14 @@ type Claude struct {
 	Calls []string
 	// Global is the machine-global marketplace list: name -> directory.
 	Global map[string]string
+	// Installed holds install records separately from project settings.
+	Installed map[string]map[string]bool // project directory -> plugin ID
 }
 
 // New returns a fake with an empty machine.
-func New() *Claude { return &Claude{Global: map[string]string{}} }
+func New() *Claude {
+	return &Claude{Global: map[string]string{}, Installed: map[string]map[string]bool{}}
+}
 
 // Run implements hostint.ClaudeRunner.
 func (c *Claude) Run(dir string, args ...string) ([]byte, error) {
@@ -45,6 +49,13 @@ func (c *Claude) Run(dir string, args ...string) ([]byte, error) {
 	}
 	if c.Fail != "" && strings.Contains(strings.Join(args, " "), c.Fail) {
 		return []byte("✘ injected failure"), errors.New("exit status 1")
+	}
+	if match(args, "plugin", "list", "--json") {
+		plugins := []map[string]string{}
+		for id := range c.Installed[dir] {
+			plugins = append(plugins, map[string]string{"id": id, "scope": "local", "projectPath": dir})
+		}
+		return json.Marshal(plugins)
 	}
 
 	settings, err := readSettings(dir)
@@ -75,11 +86,16 @@ func (c *Claude) Run(dir string, args ...string) ([]byte, error) {
 			return []byte("✘ marketplace not found"), errors.New("exit status 1")
 		}
 		enabled[args[2]] = true
+		if c.Installed[dir] == nil {
+			c.Installed[dir] = map[string]bool{}
+		}
+		c.Installed[dir][args[2]] = true
 	case match(args, "plugin", "uninstall", "*", "--scope", "local"):
 		if _, ok := enabled[args[2]]; !ok {
 			return []byte("✘ not found in installed plugins"), errors.New("exit status 1")
 		}
 		delete(enabled, args[2])
+		delete(c.Installed[dir], args[2])
 	case match(args, "plugin", "marketplace", "remove", "*"):
 		_, global := c.Global[args[3]]
 		_, local := known[args[3]]
@@ -88,6 +104,9 @@ func (c *Claude) Run(dir string, args ...string) ([]byte, error) {
 		}
 		delete(c.Global, args[3])
 		delete(known, args[3])
+		for _, plugins := range c.Installed {
+			delete(plugins, "svibe@"+args[3])
+		}
 	default:
 		return nil, fmt.Errorf("claudefake: unsupported invocation %v", args)
 	}

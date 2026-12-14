@@ -285,7 +285,7 @@ func TestInvalidHarnessFieldFailsProjectCommands(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	writeProjectManifest(t, repo, "harnesses: []\n")
+	writeProjectManifest(t, repo, "harnesses:\n")
 
 	got := runHost(t, configHome, repo, m, "validate")
 	if got.err == nil || !strings.Contains(got.stderr, "pack.harnesses.empty") {
