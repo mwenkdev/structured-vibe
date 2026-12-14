@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mwenkdev/structured-vibe/internal/buildinfo"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
+	"github.com/mwenkdev/structured-vibe/internal/env"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/pack"
 	"github.com/mwenkdev/structured-vibe/internal/resolve"
@@ -111,6 +113,10 @@ func runSync(e *Env, args []string) error {
 	return nil
 }
 
+// syncPlannedHook runs after sync has planned and before it takes any lock.
+// Tests set it to change the project in between; production leaves it nil.
+var syncPlannedHook func()
+
 // syncProject runs the sync transaction for the effective harnesses and
 // returns its result. The result is nil when sync failed before publication;
 // a failed publication still reports every host's outcome (D10, D11). init
@@ -151,8 +157,13 @@ func syncProject(e *Env) (*syncResult, diag.Diagnostics) {
 		d.Extend(hostint.CheckGlobalSkillsPathsShadowed(home, p.env.ProjectRoot))
 	}
 
+	if syncPlannedHook != nil {
+		syncPlannedHook()
+	}
+
 	res, sd := sync.Run(sync.Request{
 		Targets:      targets,
+		Recheck:      func() diag.Diagnostics { return recheckHarnesses(e, p) },
 		Resolution:   p.resolution,
 		Fingerprint:  p.fingerprint,
 		SvibeVersion: buildinfo.Version,
@@ -185,6 +196,34 @@ func syncProject(e *Env) (*syncResult, diag.Diagnostics) {
 		result.RestartRequired = &restart
 	}
 	return result, d
+}
+
+// recheckHarnesses fails when the project's effective harnesses are no longer
+// the ones p was planned for. Sync calls it with every target locked, and init
+// --remove-harness changes the list only under the removed harness's lock, so
+// a removed harness cannot be published again (D10, D12).
+func recheckHarnesses(e *Env, p *plan) diag.Diagnostics {
+	var d diag.Diagnostics
+	environment, ed := env.LoadWithOptions(e.cwd(), env.Options{Manifest: e.manifest()})
+	if environment == nil || ed.HasErrors() {
+		d.Extend(ed.Errors())
+		d.Errorf("sync.recheck", p.env.ProjectRoot,
+			"cannot re-read the project after locking it; nothing was published")
+		return d
+	}
+	// An error here means no harness is left, which is a change too.
+	now, _ := effectiveHarnesses(environment, harnessRequired)
+	if !sameSet(now, p.harnesses) {
+		d.Errorf("sync.harnesses-changed", p.env.ProjectRoot,
+			"the project's harnesses changed while this sync was starting, so nothing was "+
+				"published; run \"svibe sync\" again")
+	}
+	return d
+}
+
+// sameSet reports whether a and b hold the same names in any order.
+func sameSet(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // stager adapts a host's layout to the sync transaction's staging step.

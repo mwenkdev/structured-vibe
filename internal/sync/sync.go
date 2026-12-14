@@ -4,6 +4,7 @@
 // The transaction (architecture 13.4, 13.5; multi-host spec D10):
 //
 //	acquire every target host's lock, in sorted host-name order
+//	recheck that the targets still apply
 //	verify every host's integration
 //	stage every host's swap unit and state file beside its destination
 //	publish one host at a time, in sorted order: swap, then state
@@ -86,6 +87,10 @@ type Target struct {
 type Request struct {
 	// Targets are the hosts to publish to.
 	Targets []Target
+	// Recheck runs once every lock is held, before anything else. The caller
+	// chose Targets before locking; an error diagnostic reports that they no
+	// longer apply and aborts the sync with every host untouched.
+	Recheck func() diag.Diagnostics
 	// Resolution is the already-resolved winning skill set.
 	Resolution *resolve.Resolution
 	// Fingerprint identifies the inputs that produced Resolution.
@@ -174,6 +179,12 @@ func Run(req Request) (*Result, diag.Diagnostics) {
 		// Staging never held a published tree, so it is safe to clear as
 		// soon as this host is locked (R-14).
 		removeDebris(t.SnapshotRoot, stagingPrefix)
+	}
+	if req.Recheck != nil {
+		d.Extend(req.Recheck())
+		if d.HasErrors() {
+			return nil, d
+		}
 	}
 
 	// 2. Preconditions must all pass before anything is staged.

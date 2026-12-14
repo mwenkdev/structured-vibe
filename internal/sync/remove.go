@@ -16,13 +16,14 @@ var removeHook func()
 // LockSnapshot takes a snapshot root's sync lock ahead of RemoveSnapshot, so a
 // caller can find out that it is held before changing anything else (D12).
 //
-// A missing root has nothing published and is not created just to lock it:
-// the lock is then nil without an error. Releasing a nil lock is a no-op.
-func LockSnapshot(root string) (*lock.Lock, diag.Diagnostics) {
+// A missing root has nothing published. With create it is made so that it can
+// be locked, which keeps out a first sync that would create it; otherwise the
+// lock is nil without an error. Releasing a nil lock is a no-op.
+func LockSnapshot(root string, create bool) (*lock.Lock, diag.Diagnostics) {
 	if root == "" {
 		return nil, nil
 	}
-	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(root); !create && errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	return acquire(root)
@@ -44,7 +45,7 @@ func RemoveSnapshot(root, swapUnit string, held *lock.Lock) (removed bool, d dia
 		return false, d
 	}
 	if held == nil {
-		lk, ld := LockSnapshot(root)
+		lk, ld := LockSnapshot(root, false)
 		d.Extend(ld)
 		if lk == nil {
 			return false, d

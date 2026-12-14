@@ -267,6 +267,46 @@ func TestMultiHostHeldLockTouchesNoHostAndReleasesLocks(t *testing.T) {
 	}
 }
 
+// TestRecheckRunsUnderEveryLock: the caller re-reads what it planned only once
+// nothing can change it any more, and its error leaves every host untouched
+// (sv-bj8.18).
+func TestRecheckRunsUnderEveryLock(t *testing.T) {
+	f := newFleet(t, "a", "b")
+	f.publishAll("fp-1")
+
+	targets := f.targets([]string{"b", "a"}, "", "")
+	verified := false
+	for i := range targets {
+		targets[i].Verify = func() diag.Diagnostics { verified = true; return nil }
+	}
+	rechecked := false
+	res, d := Run(Request{
+		Targets: targets, Resolution: &resolve.Resolution{}, Fingerprint: "fp-2", SvibeVersion: "1.0.0",
+		Recheck: func() diag.Diagnostics {
+			rechecked = true
+			for host, root := range f.roots {
+				if lk, ld := LockSnapshot(root, false); lk != nil || !hasCode(ld.Errors(), "sync.locked") {
+					_ = lk.Release()
+					t.Errorf("%s was not locked during the recheck", host)
+				}
+			}
+			var d diag.Diagnostics
+			d.Errorf("test.changed", "", "the targets no longer apply")
+			return d
+		},
+	})
+	if !rechecked || res != nil || !hasCode(d.Errors(), "test.changed") {
+		t.Fatalf("rechecked=%v res=%+v errs=%+v", rechecked, res, d.Errors())
+	}
+	if verified {
+		t.Error("verification ran although the recheck failed")
+	}
+	for host := range f.roots {
+		f.assertAt(host, "fp-1", "fp-1")
+	}
+	f.assertNoDebris(stagingPrefix)
+}
+
 // TestMultiHostSwapFailureAtHostK: earlier hosts are published with matching
 // state, host k keeps its previous snapshot, later hosts are not attempted.
 func TestMultiHostSwapFailureAtHostK(t *testing.T) {

@@ -101,7 +101,7 @@ func TestRemoveSnapshotUnderACallersLock(t *testing.T) {
 	f.publishAll("fp-1")
 	root := f.roots["a"]
 
-	lk, d := LockSnapshot(root)
+	lk, d := LockSnapshot(root, false)
 	if lk == nil || d.HasErrors() {
 		t.Fatalf("LockSnapshot: lk=%v errs=%+v", lk, d.Errors())
 	}
@@ -109,7 +109,7 @@ func TestRemoveSnapshotUnderACallersLock(t *testing.T) {
 	if d.HasErrors() || !removed || Published(root, SkillsDirName) {
 		t.Fatalf("removed=%v errs=%+v", removed, d.Errors())
 	}
-	if again, d := LockSnapshot(root); again != nil || !hasCode(d.Errors(), "sync.locked") {
+	if again, d := LockSnapshot(root, false); again != nil || !hasCode(d.Errors(), "sync.locked") {
 		t.Errorf("the caller's lock was released by the removal; errs=%+v", d.Errors())
 	}
 	if err := lk.Release(); err != nil {
@@ -119,11 +119,20 @@ func TestRemoveSnapshotUnderACallersLock(t *testing.T) {
 
 func TestLockSnapshotMissingRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "never-synced")
-	if lk, d := LockSnapshot(root); lk != nil || d.HasErrors() {
+	if lk, d := LockSnapshot(root, false); lk != nil || d.HasErrors() {
 		t.Fatalf("lk=%v errs=%+v", lk, d.Errors())
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Error("locking must not create a snapshot root")
+	}
+
+	lk, d := LockSnapshot(root, true)
+	if lk == nil || d.HasErrors() {
+		t.Fatalf("with create: lk=%v errs=%+v", lk, d.Errors())
+	}
+	defer func() { _ = lk.Release() }()
+	if again, d := LockSnapshot(root, true); again != nil || !hasCode(d.Errors(), "sync.locked") {
+		t.Errorf("the created root is not locked; errs=%+v", d.Errors())
 	}
 }
 

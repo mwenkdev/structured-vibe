@@ -252,6 +252,119 @@ func TestFirstInitRemovingHarnessUnderHeldLock(t *testing.T) {
 	expectLockedNoChange(t, repo, paths.OpenCodeSnapshotDir(repo), run, "--remove-harness", "opencode")
 }
 
+// TestSyncDoesNotRepublishAHarnessRemovedMeanwhile: sync read its harness list
+// before init --remove-harness ran to completion, and must not publish the
+// removed harness again (sv-bj8.18).
+func TestSyncDoesNotRepublishAHarnessRemovedMeanwhile(t *testing.T) {
+	tests := []struct {
+		name      string
+		harnesses []string
+		synced    bool // published before the race
+		legacy    bool // the harness is in use by evidence, not declared
+	}{
+		{name: "last harness", harnesses: []string{"opencode"}, synced: true},
+		{name: "last harness, never published", harnesses: []string{"opencode"}},
+		{name: "last harness, legacy project", harnesses: []string{"opencode"}, synced: true, legacy: true},
+		{name: "one of two", harnesses: []string{"opencode", "claude-code"}, synced: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configHome := t.TempDir()
+			m := newCore(t, configHome, "sv-plan")
+			repo := newRepo(t)
+			setupHome(t)
+			run := func(args ...string) runOutput { return runHost(t, configHome, repo, m, args...) }
+			must := func(args ...string) {
+				t.Helper()
+				if got := run(args...); got.err != nil {
+					t.Fatalf("%v: %v\n%s", args, got.err, got.stderr)
+				}
+			}
+			for _, h := range tt.harnesses {
+				must("init", "--add-harness", h)
+			}
+			if tt.synced {
+				must("sync")
+			}
+			if tt.legacy {
+				raw := strings.Replace(readFile(t, manifestPathOf(repo)), "harnesses: [opencode]\n", "", 1)
+				if err := os.WriteFile(manifestPathOf(repo), []byte(raw), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var before map[string]string
+			syncPlannedHook = func() {
+				syncPlannedHook = nil
+				must("init", "--remove-harness", "opencode")
+				before = repoFiles(t, repo)
+			}
+			t.Cleanup(func() { syncPlannedHook = nil })
+
+			got := run("sync")
+			if got.err == nil || !strings.Contains(got.stderr, "(sync.harnesses-changed)") ||
+				!strings.Contains(got.stderr, `run "svibe sync" again`) {
+				t.Errorf("want sync.harnesses-changed naming the fix, got err=%v\n%s", got.err, got.stderr)
+			}
+			if after := repoFiles(t, repo); !maps.Equal(before, after) {
+				t.Errorf("sync changed the project\nbefore: %v\nafter: %v", before, after)
+			}
+			if sync.Published(paths.OpenCodeSnapshotDir(repo), sync.SkillsDirName) {
+				t.Error("sync republished the removed harness")
+			}
+
+			// Running it again acts on the new list.
+			if len(tt.harnesses) > 1 {
+				must("sync")
+			} else {
+				expectNoneConfigured(t, "sync", run("sync"))
+			}
+		})
+	}
+}
+
+// TestRemoveHarnessLocksBeforeTheFirstSync: a harness in use is locked even
+// when it was never published, so a first sync cannot start in between. One
+// that is not in use gets no snapshot root.
+func TestRemoveHarnessLocksBeforeTheFirstSync(t *testing.T) {
+	configHome := t.TempDir()
+	m := newCore(t, configHome, "sv-plan")
+	repo := newRepo(t)
+	setupHome(t)
+	run := func(args ...string) runOutput { return runHost(t, configHome, repo, m, args...) }
+	if got := run("init", "--add-harness", "opencode"); got.err != nil {
+		t.Fatalf("init: %v\n%s", got.err, got.stderr)
+	}
+
+	if got := run("init", "--remove-harness", "opencode", "--remove-harness", "claude-code"); got.err != nil {
+		t.Fatalf("remove: %v\n%s", got.err, got.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(paths.OpenCodeSnapshotDir(repo), sync.LockFileName)); err != nil {
+		t.Errorf("the declared harness was not locked: %v", err)
+	}
+	if _, err := os.Stat(hostint.ClaudeCode{}.SnapshotRoot(repo, "")); !os.IsNotExist(err) {
+		t.Errorf("a snapshot root was created for a harness not in use: %v", err)
+	}
+}
+
+// TestRemoveHarnessLocksALegacyProjectBeforeTheFirstSync: the same for a
+// project that uses OpenCode by its registration alone, as in a fresh clone.
+func TestRemoveHarnessLocksALegacyProjectBeforeTheFirstSync(t *testing.T) {
+	configHome := t.TempDir()
+	m := newCore(t, configHome, "sv-plan")
+	repo := newRepo(t)
+	setupHome(t)
+	writeOpenCodeRegistration(t, repo)
+
+	got := runHost(t, configHome, repo, m, "init", "--remove-harness", "opencode")
+	if got.err != nil {
+		t.Fatalf("remove: %v\n%s", got.err, got.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(paths.OpenCodeSnapshotDir(repo), sync.LockFileName)); err != nil {
+		t.Errorf("the legacy harness was not locked: %v", err)
+	}
+}
+
 // TestRepeatedRemoveHarnessFlag: naming a harness twice deactivates it once.
 func TestRepeatedRemoveHarnessFlag(t *testing.T) {
 	_, _, run := publishedOpenCodeRepo(t)

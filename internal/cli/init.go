@@ -222,7 +222,7 @@ func runInit(e *Env, args []string) error {
 
 	// Nothing is written before every removed harness is locked, so a sync in
 	// progress fails init with the project unchanged (D12).
-	locks, ld := lockRemovedHosts(e, root, removes)
+	locks, ld := lockRemovedHosts(e, root, removes, harnessesInUse(root, manifestPath))
 	d.Extend(ld)
 	if ld.HasErrors() {
 		out.Emit(false, d, nil)
@@ -336,7 +336,7 @@ func registerHosts(e *Env, root string, declared []string, res *initResult,
 }
 
 // hostLocks holds the sync locks of the harnesses being removed, by name. A
-// host that never published has no entry.
+// host that never published and is not in use has no entry.
 type hostLocks map[string]*lock.Lock
 
 // release drops every lock. Calling it again is a no-op.
@@ -348,8 +348,9 @@ func (l hostLocks) release() {
 
 // lockRemovedHosts takes the sync lock of every harness in removes, in sorted
 // order like sync (D10). If one cannot be taken it releases the others and
-// returns the error.
-func lockRemovedHosts(e *Env, root string, removes []string) (hostLocks, diag.Diagnostics) {
+// returns the error. A harness in inUse is locked even when it was never
+// published, because a sync could be about to publish it for the first time.
+func lockRemovedHosts(e *Env, root string, removes, inUse []string) (hostLocks, diag.Diagnostics) {
 	var d diag.Diagnostics
 	configHome, _ := paths.ConfigHome()
 	names := append([]string(nil), removes...)
@@ -361,7 +362,7 @@ func lockRemovedHosts(e *Env, root string, removes []string) (hostLocks, diag.Di
 		if !ok {
 			continue // deactivateHosts reports it
 		}
-		lk, ld := sync.LockSnapshot(h.SnapshotRoot(root, configHome))
+		lk, ld := sync.LockSnapshot(h.SnapshotRoot(root, configHome), contains(inUse, name))
 		d.Extend(ld)
 		if ld.HasErrors() {
 			locks.release()
@@ -372,6 +373,26 @@ func lockRemovedHosts(e *Env, root string, removes []string) (hostLocks, diag.Di
 		}
 	}
 	return locks, d
+}
+
+// harnessesInUse returns the harnesses a sync of this project would publish
+// to (D1). A manifest it cannot read gives none: sync cannot run either, and
+// manageHarnesses reports the problem.
+func harnessesInUse(root, manifestPath string) []string {
+	raw, err := os.ReadFile(manifestPath)
+	if err == nil {
+		field, err := pack.FindHarnessesField(raw)
+		if err != nil {
+			return nil
+		}
+		if field.Present {
+			return field.Values
+		}
+	}
+	if hostint.HasLegacyEvidence(root) {
+		return []string{hostint.OpenCodeName}
+	}
+	return nil
 }
 
 // deactivateHosts undoes each removed harness in this repository (D12): the

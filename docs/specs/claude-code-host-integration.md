@@ -589,7 +589,11 @@ snapshots.
    `<snapshot root>/.svibe-sync.lock`, in sorted host-name order. If any is
    held, release the ones already acquired and fail immediately (13.6: no
    wait, retry, or breaking). Each lock stays where it is today, so a
-   concurrent older svibe syncing OpenCode is still excluded.
+   concurrent older svibe syncing OpenCode is still excluded. With every lock
+   held, sync re-reads the effective harnesses (D1). If they are no longer the
+   ones it is about to publish, it fails with nothing published and asks for
+   another `svibe sync` (sv-bj8.18). Otherwise it could republish a harness
+   that `--remove-harness` removed after sync had read the list (D12).
 2. **Preconditions.** Validate, resolve, and run every declared host's
    integration verification. Any failure aborts with nothing staged.
 3. **Stage.** Build every host's swap unit and state file in a staging
@@ -695,8 +699,10 @@ Rules:
   them until deactivation ends. If one is held, init releases the others and
   fails with the project unchanged, as in D10 step 1. Otherwise the manifest
   line could be gone while the published snapshot, which is legacy evidence
-  (D1), stays and later migrates the project back to `[opencode]`. A snapshot
-  root that does not exist is not created just to lock it.
+  (D1), stays and later migrates the project back to `[opencode]`. If the
+  project uses the harness, a missing snapshot root is created so that it can
+  be locked, which keeps out a first sync (sv-bj8.18). For a harness the
+  project does not use, it is not created.
 - Every step is idempotent. A step with nothing to undo succeeds.
 - **Partial failure.** If a host-side step fails, for example because
   `claude` is not on `PATH`, init still updates the manifest and removes the
