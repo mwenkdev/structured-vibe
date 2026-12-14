@@ -404,9 +404,11 @@ infrastructure, and per-project behavior comes from the repository.
   `$CLAUDE_CONFIG_DIR/settings.json` when Claude Code's `CLAUDE_CONFIG_DIR`
   is set, since that is where Claude Code reads it, and
   `~/.claude/settings.json` otherwise. A settings file that is a symlink is
-  written through to its target, so a dotfiles link survives. Setup refuses
-  to run from an executable whose basename is not `svibe` or `svibe.exe`,
-  because it could not recognize the entries it wrote as its own.
+  written through to its target, so a dotfiles link survives. A missing
+  target file is created, but not a missing directory leading to it: that is
+  an error, and the link stays (sv-bj8.17). Setup refuses to run from an
+  executable whose basename is not `svibe` or `svibe.exe`, because it could
+  not recognize the entries it wrote as its own.
 - **Update.** `svibe admin update` (all hosts, or `claude-code`) rewrites
   svibe-owned entries to the current binary path and event set. "Installed
   and current" means the svibe-owned entries exactly equal the desired set.

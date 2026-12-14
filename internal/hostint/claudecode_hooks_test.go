@@ -334,6 +334,65 @@ func TestSetupRefusesAnUnrecognizableExecutable(t *testing.T) {
 	}
 }
 
+// TestSetupWritesThroughDanglingSymlink: the link stays and its missing target
+// is created, but not the directories leading to it.
+func TestSetupWritesThroughDanglingSymlink(t *testing.T) {
+	tests := []struct {
+		name string
+		// link is where settings.json points, given the dotfiles directory.
+		link    func(dotfiles string) string
+		via     string // an intermediate link in dotfiles, to settings.json there
+		wantErr bool
+	}{
+		{name: "absolute", link: func(d string) string { return filepath.Join(d, "settings.json") }},
+		{name: "relative", link: func(string) string { return filepath.Join("..", "dotfiles", "settings.json") }},
+		{name: "chained", link: func(d string) string { return filepath.Join(d, "via.json") }, via: "via.json"},
+		{name: "missing directory", link: func(d string) string { return filepath.Join(d, "gone", "settings.json") }, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(ClaudeConfigDirEnv, "")
+			home := t.TempDir()
+			dotfiles := filepath.Join(home, "dotfiles")
+			settings := UserSettingsPath(home)
+			for _, dir := range []string{dotfiles, filepath.Dir(settings)} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.via != "" {
+				if err := os.Symlink("settings.json", filepath.Join(dotfiles, tt.via)); err != nil {
+					t.Skip("symlinks unavailable:", err)
+				}
+			}
+			if err := os.Symlink(tt.link(dotfiles), settings); err != nil {
+				t.Skip("symlinks unavailable:", err)
+			}
+
+			cc := ClaudeCode{Executable: svibeMoved}
+			_, changed, d := cc.InstallIntegration("", home)
+			if d.HasErrors() != tt.wantErr || changed == tt.wantErr {
+				t.Fatalf("changed=%v diagnostics=%v", changed, d)
+			}
+			if got, err := os.Readlink(settings); err != nil || got != tt.link(dotfiles) {
+				t.Errorf("the link was replaced: %q, %v", got, err)
+			}
+			if tt.wantErr {
+				if _, err := os.Stat(filepath.Join(dotfiles, "gone")); !os.IsNotExist(err) {
+					t.Errorf("setup created the target's directory: %v", err)
+				}
+				return
+			}
+			if info, err := os.Lstat(filepath.Join(dotfiles, "settings.json")); err != nil || !info.Mode().IsRegular() {
+				t.Errorf("the target was not created: %v", err)
+			}
+			if d := cc.VerifyIntegration(home); d.HasErrors() {
+				t.Errorf("hooks not readable through the link: %v", d)
+			}
+		})
+	}
+}
+
 // TestSetupWritesThroughSymlink: a settings file managed as a symlink (by a
 // dotfiles tool, say) stays a symlink.
 func TestSetupWritesThroughSymlink(t *testing.T) {

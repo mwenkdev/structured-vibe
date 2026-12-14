@@ -33,6 +33,7 @@ type adminResult struct {
 type adminTargetInfo struct {
 	Host string `json:"host"`
 	// Installed reports whether the integration is present after the command.
+	// When Failed is set it is also true if svibe cannot tell.
 	Installed bool   `json:"installed"`
 	Path      string `json:"path,omitempty"`
 	// Changed reports whether this invocation modified the installation.
@@ -42,6 +43,9 @@ type adminTargetInfo struct {
 	Skipped bool `json:"skipped"`
 	// Removed reports that remove deleted the integration.
 	Removed bool `json:"removed"`
+	// Failed reports that the action failed for this target; the envelope's
+	// errors say why.
+	Failed bool `json:"failed"`
 }
 
 func (r *adminResult) PrintHuman(w io.Writer) {
@@ -51,6 +55,8 @@ func (r *adminResult) PrintHuman(w io.Writer) {
 	}
 	for _, t := range r.Targets {
 		switch {
+		case t.Failed:
+			r.printFailed(w, t)
 		case t.Skipped:
 			fmt.Fprintf(w, "%s: not installed, skipped\n", t.Host)
 			fmt.Fprintf(w, "  run \"svibe admin setup %s\" to install it\n", t.Host)
@@ -65,7 +71,7 @@ func (r *adminResult) PrintHuman(w io.Writer) {
 	}
 	for _, t := range r.Targets {
 		switch {
-		case !t.Installed:
+		case t.Failed || !t.Installed:
 		case t.Host == hostint.OpenCodeName:
 			fmt.Fprintln(w, "\nRestart OpenCode to load the integration.")
 		case t.Host == hostint.ClaudeCodeName:
@@ -74,16 +80,28 @@ func (r *adminResult) PrintHuman(w io.Writer) {
 	}
 }
 
+// printFailed reports a target whose action failed. The reason is already on
+// stderr.
+func (r *adminResult) printFailed(w io.Writer, t adminTargetInfo) {
+	fmt.Fprintf(w, "%s: %s failed\n", t.Host, r.Action)
+}
+
 // printRemove reports admin remove, stating its machine-wide effect (D4).
 func (r *adminResult) printRemove(w io.Writer) {
 	for _, t := range r.Targets {
-		if t.Removed {
+		switch {
+		case t.Failed:
+			r.printFailed(w, t)
+		case t.Removed:
 			fmt.Fprintf(w, "%s: removed %s\n", t.Host, t.Path)
-		} else {
+		default:
 			fmt.Fprintf(w, "%s: not installed, nothing to remove\n", t.Host)
 		}
 	}
 	for _, t := range r.Targets {
+		if t.Failed {
+			continue
+		}
 		fmt.Fprintf(w, "\nRemoval is machine-wide: every repository on this machine loses %s "+
 			"capability warnings until \"svibe admin setup %s\" is run again. Project "+
 			"registrations and snapshots are untouched; use \"svibe init --remove-harness %s\" "+
@@ -238,7 +256,8 @@ func runAdminRemove(e *Env, args []string) error {
 		info.Path = path
 		info.Removed = removed
 		info.Changed = removed
-		info.Installed = rd.HasErrors() && h.IntegrationInstalled(home)
+		info.Failed = rd.HasErrors()
+		info.Installed = info.Failed && h.IntegrationInstalled(home)
 		res.Targets = append(res.Targets, info)
 	}
 
@@ -256,17 +275,20 @@ func installHost(e *Env, name, configHome, home string) (adminTargetInfo, diag.D
 	h, ok := e.lookupHost(name)
 	if !ok {
 		d.Errorf("admin.unknown-host", "", "unknown host integration %q", name)
+		info.Failed = true
 		return info, d
 	}
 
 	path, changed, id := h.InstallIntegration(configHome, home)
 	d.Extend(id)
+	info.Path = path
 	if id.HasErrors() {
+		info.Failed = true
+		info.Installed = h.IntegrationInstalled(home)
 		return info, d
 	}
 	info.Installed = true
 	info.Changed = changed
-	info.Path = path
 	return info, d
 }
 

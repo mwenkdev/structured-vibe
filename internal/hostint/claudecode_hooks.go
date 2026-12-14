@@ -326,13 +326,57 @@ func (s *userSettings) write(hooks map[string]json.RawMessage) error {
 	}
 	// Write through a symlink (a dotfiles manager's link, say) rather than
 	// replacing the link with a regular file.
-	target := s.path
-	if resolved, err := filepath.EvalSymlinks(s.path); err == nil {
-		target = resolved
-	} else if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	target, err := followLinks(s.path)
+	if err != nil {
 		return err
 	}
+	if target == s.path {
+		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+			return err
+		}
+	}
 	return atomicfile.Write(target, raw)
+}
+
+// maxLinks bounds a chain of symlinks, like the limit operating systems use.
+const maxLinks = 40
+
+// followLinks returns the file p refers to. Unlike filepath.EvalSymlinks it
+// also resolves a link whose final target does not exist yet. The directory
+// of a link's target must exist: creating it could hide that a dotfiles
+// directory is not mounted or checked out.
+func followLinks(p string) (string, error) {
+	if resolved, err := filepath.EvalSymlinks(p); !errors.Is(err, os.ErrNotExist) {
+		return resolved, err
+	}
+	for i := 0; i < maxLinks; i++ {
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return p, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return p, nil
+		}
+		link, err := os.Readlink(p)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(link) {
+			// Not filepath.Join, which would drop ".." lexically before the
+			// directories in front of it are resolved.
+			dir, _ := filepath.Split(p)
+			link = dir + link
+		}
+		dir, base := filepath.Split(link)
+		if dir, err = filepath.EvalSymlinks(dir); err != nil {
+			return "", fmt.Errorf("the symlink %s points into a missing or unreadable directory: %w", p, err)
+		}
+		p = filepath.Join(dir, base)
+	}
+	return "", fmt.Errorf("too many symlinks at %s", p)
 }
 
 // encodeJSON indents with two spaces and does not HTML-escape, so commands

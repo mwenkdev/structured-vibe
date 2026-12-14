@@ -446,6 +446,104 @@ func TestAdminRemoveStatesMachineWideEffect(t *testing.T) {
 	}
 }
 
+// TestAdminFailureIsNotReportedAsSuccess: a failed action says so, in both
+// output forms, and never claims the integration is current or absent
+// (sv-bj8.17).
+func TestAdminFailureIsNotReportedAsSuccess(t *testing.T) {
+	brokenSettings := func(t *testing.T, home string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(userSettings(home)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(userSettings(home), []byte("{ // broken\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pluginIsDirectory := func(t *testing.T, home string) {
+		t.Helper()
+		if err := os.MkdirAll(hostint.InstalledPluginPath(home), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nothing := func(*testing.T, string) {}
+
+	tests := []struct {
+		name          string
+		action, host  string
+		bare          bool
+		noPayload     bool
+		arrange       func(*testing.T, string)
+		wantInstalled bool // present, or svibe cannot tell
+	}{
+		{name: "claude setup", action: "setup", host: "claude-code", arrange: brokenSettings, wantInstalled: true},
+		{name: "claude update", action: "update", host: "claude-code", arrange: brokenSettings, wantInstalled: true},
+		{name: "claude bare update", action: "update", host: "claude-code", bare: true, arrange: brokenSettings, wantInstalled: true},
+		{name: "claude remove", action: "remove", host: "claude-code", arrange: brokenSettings, wantInstalled: true},
+		{name: "opencode setup", action: "setup", host: "opencode", arrange: pluginIsDirectory, wantInstalled: true},
+		{name: "opencode setup without payload", action: "setup", host: "opencode", noPayload: true, arrange: nothing},
+		{name: "opencode update", action: "update", host: "opencode", arrange: pluginIsDirectory, wantInstalled: true},
+		{name: "opencode remove", action: "remove", host: "opencode", arrange: pluginIsDirectory, wantInstalled: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configHome := t.TempDir()
+			m := managed.Manifest{}
+			if !tt.noPayload {
+				m = newRelease(t, configHome)
+			}
+			tt.arrange(t, emptyHome(t))
+			args := []string{"admin", tt.action}
+			if !tt.bare {
+				args = append(args, tt.host)
+			}
+
+			got := runAs(t, testSvibePath, configHome, t.TempDir(), m, args...)
+			if got.err == nil {
+				t.Fatalf("%v should fail:\n%s", args, got.stdout)
+			}
+			if want := tt.host + ": " + tt.action + " failed"; !strings.Contains(got.stdout, want) {
+				t.Errorf("stdout lacks %q:\n%s", want, got.stdout)
+			}
+			for _, bad := range []string{
+				tt.host + ": already current", tt.host + ": installed", tt.host + ": not installed",
+				tt.host + ": removed", "machine-wide", "Restart OpenCode", "New Claude Code sessions",
+			} {
+				if strings.Contains(got.stdout, bad) {
+					t.Errorf("failure output contains %q:\n%s", bad, got.stdout)
+				}
+			}
+
+			got = runAs(t, testSvibePath, configHome, t.TempDir(), m, append(args, "--json")...)
+			tg := targetOf(t, adminResultOf(t, got.stdout), tt.host)
+			if !tg.Failed || tg.Installed != tt.wantInstalled || tg.Changed || tg.Skipped || tg.Removed {
+				t.Errorf("target = %+v, want failed with installed=%v", tg, tt.wantInstalled)
+			}
+		})
+	}
+}
+
+// TestStatusNeedsAUsablePlugin: what update and remove treat as possibly
+// installed is not installed for status unless OpenCode could load it.
+func TestStatusNeedsAUsablePlugin(t *testing.T) {
+	for name, arrange := range map[string]func(path string) error{
+		"empty file": func(p string) error { return os.WriteFile(p, nil, 0o644) },
+		"directory":  func(p string) error { return os.Mkdir(p, 0o755) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := emptyHome(t)
+			if err := os.MkdirAll(hostint.UserPluginDir(home), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := arrange(hostint.InstalledPluginPath(home)); err != nil {
+				t.Fatal(err)
+			}
+			if st := (hostint.OpenCode{}).Status("", home); st.IntegrationInstalled {
+				t.Errorf("status reports an unusable plugin as installed: %+v", st)
+			}
+		})
+	}
+}
+
 func TestAdminRemoveRequiresAKnownTarget(t *testing.T) {
 	for _, args := range [][]string{{"admin", "remove"}, {"admin", "remove", "nonsense"}} {
 		got := runCLI(t, t.TempDir(), t.TempDir(), args...)
