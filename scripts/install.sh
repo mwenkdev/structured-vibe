@@ -177,10 +177,14 @@ main() {
 			;;
 	esac
 
-	log "Next steps:"
-	log "  svibe admin setup opencode   install the OpenCode integration"
-	log "  svibe init                   set up the current repository"
-	log "  svibe sync                   publish skills to the host"
+	log "Next steps, where <harness> is opencode or claude-code:"
+	log "  svibe admin setup <harness>          install its integration on this machine"
+	log "  svibe init --add-harness <harness>   set up the current repository"
+	log "  svibe sync                           publish the skills"
+	log ""
+	log "If this was an update, run \"svibe admin update\", then \"svibe sync\" in each repository."
+	log ""
+	log "More: $GITHUB/$REPO#getting-started"
 }
 
 main "$@"

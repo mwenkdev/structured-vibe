@@ -98,7 +98,7 @@ var commands = []Command{
 	{Name: "validate", Summary: "validate the active environment, or one pack", Run: runValidate},
 	{Name: "resolve", Summary: "show the resolved skill set and its provenance", Run: runResolve},
 	{Name: "advise", Summary: "compare a skill's capability recommendation to a model", Run: runAdvise},
-	{Name: "sync", Summary: "publish the resolved skill snapshot for the host", Run: runSync},
+	{Name: "sync", Summary: "publish the resolved skill snapshot for each harness", Run: runSync},
 	{Name: "status", Summary: "report whether generated output is current", Run: runStatus},
 	{Name: "progress", Summary: "report subtree progress for a bead", Run: runProgress},
 	{Name: "admin", Summary: "install, update, or remove host integrations (setup, update, remove)", Run: runAdmin},
