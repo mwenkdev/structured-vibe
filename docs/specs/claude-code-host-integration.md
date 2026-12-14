@@ -410,6 +410,11 @@ infrastructure, and per-project behavior comes from the repository.
 - **Update.** `svibe admin update` (all hosts, or `claude-code`) rewrites
   svibe-owned entries to the current binary path and event set. "Installed
   and current" means the svibe-owned entries exactly equal the desired set.
+  For every host, named or not, update skips an integration that is not
+  installed and points to `svibe admin setup <host>`; it never installs one
+  (sv-bj8.15). An integration svibe cannot check is an error, not reported as
+  not installed; a settings file it cannot read or parse is refused as under
+  Safety.
 - **Verification.** Sync hard-fails for a project declaring `claude-code`
   when the svibe-owned entries are missing (13.4). Status warns when they are
   missing or not current.

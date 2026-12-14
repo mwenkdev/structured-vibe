@@ -146,8 +146,14 @@ func TestAdminRejectsUnknownHost(t *testing.T) {
 }
 
 // TestAdminUpdateRefreshesStalePlugin: the installed release owns the
-// compatible integration version.
+// compatible integration version, whether or not the host is named.
 func TestAdminUpdateRefreshesStalePlugin(t *testing.T) {
+	t.Run("bare", func(t *testing.T) { testUpdateRefreshesStalePlugin(t) })
+	t.Run("named", func(t *testing.T) { testUpdateRefreshesStalePlugin(t, "opencode") })
+}
+
+func testUpdateRefreshesStalePlugin(t *testing.T, targets ...string) {
+	t.Helper()
 	configHome := t.TempDir()
 	m := newRelease(t, configHome)
 	home := t.TempDir()
@@ -161,7 +167,8 @@ func TestAdminUpdateRefreshesStalePlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runCLIWithManifest(t, configHome, t.TempDir(), m, "admin", "update", "--json")
+	args := append([]string{"admin", "update", "--json"}, targets...)
+	got := runCLIWithManifest(t, configHome, t.TempDir(), m, args...)
 	if got.err != nil {
 		t.Fatalf("update failed: %v\n%s", got.err, got.stderr)
 	}
@@ -201,20 +208,118 @@ func TestAdminUpdateSkipsUninstalledHost(t *testing.T) {
 	}
 }
 
-// TestAdminUpdateExplicitTargetInstalls: naming a host is an explicit request.
-func TestAdminUpdateExplicitTargetInstalls(t *testing.T) {
-	configHome := t.TempDir()
-	m := newRelease(t, configHome)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+// TestAdminUpdateNamedHostSkipsWhenNotInstalled: naming a host does not turn
+// update into setup (sv-bj8.15).
+func TestAdminUpdateNamedHostSkipsWhenNotInstalled(t *testing.T) {
+	for _, host := range []string{"opencode", "claude-code"} {
+		t.Run(host, func(t *testing.T) {
+			configHome := t.TempDir()
+			m := newRelease(t, configHome)
+			home := emptyHome(t)
 
-	got := runCLIWithManifest(t, configHome, t.TempDir(), m, "admin", "update", "opencode", "--json")
-	if got.err != nil {
-		t.Fatalf("update failed: %v\n%s", got.err, got.stderr)
+			got := runCLIWithManifest(t, configHome, t.TempDir(), m, "admin", "update", host, "--json")
+			if got.err != nil {
+				t.Fatalf("update failed: %v\n%s", got.err, got.stderr)
+			}
+			res := adminResultOf(t, got.stdout)
+			if len(res.Targets) != 1 || res.Targets[0] != (adminTargetInfo{Host: host, Skipped: true}) {
+				t.Errorf("targets = %+v", res.Targets)
+			}
+
+			got = runCLIWithManifest(t, configHome, t.TempDir(), m, "admin", "update", host)
+			for _, want := range []string{host + ": not installed, skipped", "svibe admin setup " + host} {
+				if !strings.Contains(got.stdout, want) {
+					t.Errorf("output lacks %q:\n%s", want, got.stdout)
+				}
+			}
+			if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+				t.Errorf("update wrote to the home directory: %v (err=%v)", entries, err)
+			}
+		})
 	}
-	if _, err := os.Stat(hostint.InstalledPluginPath(home)); err != nil {
-		t.Errorf("explicit target should install: %v", err)
+}
+
+// TestAdminUpdateReportsWhatItCannotCheck: update skips only a host that is
+// known to be absent. Anything it cannot check or refresh is an error, not
+// "not installed".
+func TestAdminUpdateReportsWhatItCannotCheck(t *testing.T) {
+	run := func(t *testing.T, args ...string) runOutput {
+		t.Helper()
+		configHome := t.TempDir()
+		m := newRelease(t, configHome)
+		got := runCLIWithManifest(t, configHome, t.TempDir(), m, append([]string{"admin", "update"}, args...)...)
+		if strings.Contains(got.stdout, "opencode: not installed") {
+			t.Errorf("%v reported OpenCode as not installed:\n%s", args, got.stdout)
+		}
+		return got
 	}
+	forms := [][]string{nil, {"opencode"}}
+
+	t.Run("no home directory", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		t.Setenv("USERPROFILE", "")
+		for _, args := range append(forms, []string{"claude-code"}) {
+			if got := run(t, args...); got.err == nil || !strings.Contains(got.stderr, "hostint.no-home") {
+				t.Errorf("%v: want hostint.no-home, got err=%v\n%s", args, got.err, got.stderr)
+			}
+		}
+	})
+
+	t.Run("unreadable plugin directory", func(t *testing.T) {
+		if os.Getuid() <= 0 {
+			t.Skip("needs Unix permissions and a non-root user")
+		}
+		for _, args := range forms {
+			home := emptyHome(t)
+			dir := hostint.UserPluginDir(home)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(hostint.InstalledPluginPath(home), []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			got := run(t, args...)
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if got.err == nil || !strings.Contains(got.stderr, "hostint.install") {
+				t.Errorf("%v: want an install error, got err=%v\n%s", args, got.err, got.stderr)
+			}
+		}
+	})
+
+	t.Run("directory in place of the plugin", func(t *testing.T) {
+		for _, args := range forms {
+			home := emptyHome(t)
+			if err := os.MkdirAll(hostint.InstalledPluginPath(home), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if got := run(t, args...); got.err == nil {
+				t.Errorf("%v should fail\n%s", args, got.stdout)
+			}
+		}
+	})
+
+	t.Run("empty plugin file is refreshed", func(t *testing.T) {
+		for _, args := range forms {
+			home := emptyHome(t)
+			if err := os.MkdirAll(hostint.UserPluginDir(home), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(hostint.InstalledPluginPath(home), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			configHome := t.TempDir()
+			m := newRelease(t, configHome)
+			got := runCLIWithManifest(t, configHome, t.TempDir(), m, append([]string{"admin", "update"}, args...)...)
+			if got.err != nil || readFile(t, hostint.InstalledPluginPath(home)) != pluginBody {
+				t.Errorf("%v: not refreshed, err=%v\n%s", args, got.err, got.stderr)
+			}
+		}
+	})
 }
 
 // TestAdminSetupFailsWithoutShippedPayload: an incomplete release cannot
@@ -295,14 +400,18 @@ func TestAdminRemoveDeletesOnlyThePlugin(t *testing.T) {
 		t.Errorf("admin remove touched a project snapshot: %v", err)
 	}
 
-	// Removed integrations are not reinstalled by a bare update.
-	up := adminResultOf(t, runCLIWithManifest(t, configHome, t.TempDir(), m,
-		"admin", "update", "--json").stdout)
-	if tg := targetOf(t, up, "opencode"); !tg.Skipped {
-		t.Errorf("update after remove should skip, got %+v", tg)
-	}
-	if _, err := os.Stat(hostint.InstalledPluginPath(home)); !os.IsNotExist(err) {
-		t.Error("update reinstalled a removed integration")
+	// Removed integrations are not reinstalled by update, bare or named.
+	for _, args := range [][]string{
+		{"admin", "update", "--json"},
+		{"admin", "update", "opencode", "--json"},
+	} {
+		up := adminResultOf(t, runCLIWithManifest(t, configHome, t.TempDir(), m, args...).stdout)
+		if tg := targetOf(t, up, "opencode"); !tg.Skipped {
+			t.Errorf("%v after remove should skip, got %+v", args, tg)
+		}
+		if _, err := os.Stat(hostint.InstalledPluginPath(home)); !os.IsNotExist(err) {
+			t.Errorf("%v reinstalled a removed integration", args)
+		}
 	}
 }
 

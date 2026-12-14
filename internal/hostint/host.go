@@ -34,7 +34,9 @@ type Host interface {
 	// InstallIntegration installs or refreshes the machine-level
 	// integration, reporting whether anything changed.
 	InstallIntegration(configHome, home string) (path string, changed bool, d diag.Diagnostics)
-	// IntegrationInstalled reports whether the integration is present.
+	// IntegrationInstalled reports whether the integration is present. A host
+	// that cannot tell returns true, so that callers go on to install or
+	// remove it and report why that fails.
 	IntegrationInstalled(home string) bool
 	// RemoveIntegration deletes the svibe-owned machine-level integration
 	// and nothing else (D4). path is where it was expected; removed reports

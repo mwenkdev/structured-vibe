@@ -103,20 +103,41 @@ func TestAdminSetupUpdateRemoveClaudeCode(t *testing.T) {
 		t.Error("admin remove touched the project")
 	}
 
-	// Removing again is a no-op success; bare update does not reinstall.
+	// Removing again is a no-op success; update does not reinstall.
 	res = adminResultOf(t, runAs(t, moved, configHome, t.TempDir(), m, "admin", "remove", "claude-code", "--json").stdout)
 	if tg := targetOf(t, res, "claude-code"); tg.Removed || tg.Changed {
 		t.Errorf("second remove = %+v", tg)
 	}
-	res = adminResultOf(t, runAs(t, moved, configHome, t.TempDir(), m, "admin", "update", "--json").stdout)
-	if tg := targetOf(t, res, "claude-code"); !tg.Skipped {
-		t.Errorf("update after remove = %+v", tg)
+	for _, args := range [][]string{
+		{"admin", "update", "--json"},
+		{"admin", "update", "claude-code", "--json"},
+	} {
+		res = adminResultOf(t, runAs(t, moved, configHome, t.TempDir(), m, args...).stdout)
+		if tg := targetOf(t, res, "claude-code"); !tg.Skipped {
+			t.Errorf("%v after remove = %+v", args, tg)
+		}
+	}
+	if strings.Contains(readFile(t, userSettings(home)), "hook claude-code") {
+		t.Error("update reinstalled removed hooks")
 	}
 }
 
-// TestAdminSetupClaudeCodeRefusesUnparseableSettings: the file is left
-// unchanged, the command fails, and the entries to add are printed.
-func TestAdminSetupClaudeCodeRefusesUnparseableSettings(t *testing.T) {
+// TestAdminClaudeCodeRefusesUnparseableSettings: the file is left unchanged,
+// the command fails, and the entries to add are printed. Update cannot tell
+// whether svibe hooks are in such a file, so it must not report "not
+// installed".
+func TestAdminClaudeCodeRefusesUnparseableSettings(t *testing.T) {
+	for _, args := range [][]string{
+		{"admin", "setup", "claude-code"},
+		{"admin", "update", "claude-code"},
+		{"admin", "update"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) { testRefusesUnparseableSettings(t, args) })
+	}
+}
+
+func testRefusesUnparseableSettings(t *testing.T, args []string) {
+	t.Helper()
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	home := emptyHome(t)
@@ -128,9 +149,12 @@ func TestAdminSetupClaudeCodeRefusesUnparseableSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runAs(t, testSvibePath, configHome, t.TempDir(), m, "admin", "setup", "claude-code")
+	got := runAs(t, testSvibePath, configHome, t.TempDir(), m, args...)
 	if got.err == nil {
-		t.Fatal("setup should fail")
+		t.Fatalf("%v should fail", args)
+	}
+	if strings.Contains(got.stdout, "claude-code: not installed") {
+		t.Errorf("reported as not installed:\n%s", got.stdout)
 	}
 	for _, want := range []string{"left unchanged", `"matcher": "Skill"`, "hook claude-code", "hostint.claude-code.settings-invalid"} {
 		if !strings.Contains(got.stderr, want) {

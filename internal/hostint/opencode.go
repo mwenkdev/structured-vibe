@@ -69,11 +69,19 @@ func (OpenCode) InstallIntegration(configHome, home string) (string, bool, diag.
 	return path, !d.HasErrors(), d
 }
 
-// IntegrationInstalled implements Host.
+// IntegrationInstalled implements Host: something is at the plugin path,
+// usable or not, or svibe cannot tell.
 func (OpenCode) IntegrationInstalled(home string) bool {
 	if home == "" {
-		return false
+		return true
 	}
+	_, err := os.Stat(InstalledPluginPath(home))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// pluginUsable reports whether a non-empty plugin file is installed, which is
+// what status calls installed.
+func pluginUsable(home string) bool {
 	info, err := os.Stat(InstalledPluginPath(home))
 	return err == nil && !info.IsDir() && info.Size() > 0
 }
@@ -129,12 +137,12 @@ func (OpenCode) Register(projectRoot string) (string, bool, diag.Diagnostics) {
 //
 // Integration presence is reported, not enforced: status is read-only, and a
 // missing integration is only fatal when sync tries to publish.
-func (o OpenCode) Status(projectRoot, home string) Status {
+func (OpenCode) Status(projectRoot, home string) Status {
 	var st Status
 
 	if home != "" {
 		st.IntegrationPath = InstalledPluginPath(home)
-		st.IntegrationInstalled = o.IntegrationInstalled(home)
+		st.IntegrationInstalled = pluginUsable(home)
 		if !st.IntegrationInstalled {
 			st.Diagnostics.Warnf("status.integration-missing", st.IntegrationPath,
 				"the OpenCode integration is not installed, so capability warnings will "+

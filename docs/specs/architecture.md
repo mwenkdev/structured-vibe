@@ -665,7 +665,7 @@ svibe admin update opencode
 svibe admin remove opencode
 ```
 
-`svibe admin update` with no target updates all installed host integrations.
+`svibe admin update` with no target updates all installed host integrations. With or without a target, it skips an integration that is not installed; only `svibe admin setup` installs one.
 
 `svibe admin remove <host>` deletes only the svibe-owned integration for that host; for OpenCode, the installed plugin file. Removal is machine-wide and never touches a project's registration or snapshot, which `svibe init --remove-harness` handles. Removing an integration that is not installed succeeds without change ([Claude Code host integration](claude-code-host-integration.md) D4, D12).
 

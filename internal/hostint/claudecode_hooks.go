@@ -454,14 +454,15 @@ func (c ClaudeCode) InstallIntegration(_, home string) (string, bool, diag.Diagn
 	return p, true, d
 }
 
-// IntegrationInstalled implements Host: any svibe-owned hook is present.
+// IntegrationInstalled implements Host: any svibe-owned hook is present, or
+// svibe cannot locate or read the settings file to tell.
 func (c ClaudeCode) IntegrationInstalled(home string) bool {
 	p := UserSettingsPath(home)
 	if p == "" {
-		return false
+		return true
 	}
 	s, err := readUserSettings(p)
-	return err == nil && len(s.owned) > 0
+	return err != nil || len(s.owned) > 0
 }
 
 // RemoveIntegration implements Host: it deletes exactly the svibe-owned hook

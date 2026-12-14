@@ -154,9 +154,9 @@ func runAdminSetup(e *Env, args []string) error {
 
 // runAdminUpdate refreshes installed host integrations.
 //
-// With no target it updates every installed integration. It does not install
-// a host that was never set up: update means "bring what I have in line with
-// this release", not "adopt every host svibe knows about".
+// With no target it updates every installed integration. Named or not, a host
+// that is not installed is skipped: update means "bring what I have in line
+// with this release", and installing is admin setup's job (D4).
 func runAdminUpdate(e *Env, args []string) error {
 	fs := newFlagSet("admin update", e.Stderr)
 	asJSON := fs.Bool("json", false, "emit machine-readable JSON on stdout")
@@ -184,10 +184,9 @@ func runAdminUpdate(e *Env, args []string) error {
 
 	res := &adminResult{Action: "update", Version: buildinfo.Version}
 	home := homeDir()
-	explicit := len(rest) > 0
 
 	for _, host := range targets {
-		if !explicit && !hostInstalled(e, host, home) {
+		if !hostInstalled(e, host, home) {
 			res.Targets = append(res.Targets, adminTargetInfo{Host: host, Skipped: true})
 			continue
 		}
