@@ -132,7 +132,7 @@ func TestExemptCommandsRunWithoutHarness(t *testing.T) {
 	configHome := t.TempDir()
 	m := newRelease(t, configHome)
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 
 	packRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(packRoot, pack.ManifestName),
@@ -349,7 +349,7 @@ func TestLegacyProjectOutputKeepsTopLevelFields(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 
 	initOut := runHost(t, configHome, repo, m, "init", "--json")
 	syncOut := runHost(t, configHome, repo, m, "sync", "--json")

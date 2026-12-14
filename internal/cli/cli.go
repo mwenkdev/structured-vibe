@@ -52,6 +52,11 @@ type Env struct {
 	// the real executable runs.
 	ClaudeRunner hostint.ClaudeRunner
 
+	// SvibePath overrides the svibe executable path the Claude Code hooks
+	// run. Tests set it to a fixed path; production leaves it empty and the
+	// running executable is used.
+	SvibePath string
+
 	// BDRunner overrides bd process execution. Tests set this to describe a
 	// fake work graph; production leaves it nil and the real bd binary runs.
 	BDRunner bd.Runner

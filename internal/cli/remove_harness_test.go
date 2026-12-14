@@ -64,7 +64,7 @@ func publishedOpenCodeRepo(t *testing.T) (configHome, repo string, run func(args
 	configHome = t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo = newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	run = func(args ...string) runOutput { return runHost(t, configHome, repo, m, args...) }
 
 	if got := run("init", "--add-harness", "opencode", "--add-harness", "claude-code"); got.err != nil {
@@ -172,7 +172,7 @@ func TestRemoveLastHarnessIsTheOffState(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	run := func(args ...string) runOutput { return runHost(t, configHome, repo, m, args...) }
 
 	if got := run("init"); got.err != nil { // detects opencode on PATH
@@ -257,7 +257,7 @@ func TestLockOnlyRootIsNotDrift(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	writeProjectManifest(t, repo, "harnesses: [claude-code]\n")
 	root := paths.OpenCodeSnapshotDir(repo)
 	if err := os.MkdirAll(root, 0o755); err != nil {

@@ -47,9 +47,9 @@ func TestClaudeCodeOnlyProjectSyncs(t *testing.T) {
 		if strings.Contains(got.stderr, "harness.unsupported") {
 			t.Errorf("%v still reports claude-code unsupported:\n%s", cmd, got.stderr)
 		}
-		// Status must not suggest an admin command that does not exist yet.
+		// The shared test home has the hooks installed (TestMain).
 		if strings.Contains(got.stdout, "admin setup claude-code") {
-			t.Errorf("%v hints a nonexistent admin command:\n%s", cmd, got.stdout)
+			t.Errorf("%v hints admin setup although the hooks are installed:\n%s", cmd, got.stdout)
 		}
 	}
 
@@ -212,15 +212,5 @@ func TestStatusReportsClaudeCodeSnapshotState(t *testing.T) {
 	}
 	if s := state(); s != stateStale {
 		t.Errorf("after a source edit: %s", s)
-	}
-}
-
-// TestAdminDoesNotOfferClaudeCodeYet: admin's targets are unchanged until the
-// Claude Code hooks exist (sv-bj8.11).
-func TestAdminDoesNotOfferClaudeCodeYet(t *testing.T) {
-	configHome := t.TempDir()
-	got := runCLI(t, configHome, t.TempDir(), "admin", "setup", "claude-code")
-	if ee, ok := got.err.(*ExitError); !ok || ee.Code != 2 {
-		t.Errorf("admin setup claude-code: want a usage error, got %v\n%s", got.err, got.stderr)
 	}
 }

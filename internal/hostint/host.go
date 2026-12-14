@@ -93,10 +93,9 @@ func Known() []Host {
 }
 
 // Administered returns the hosts whose machine-level integration "svibe
-// admin" installs, in name order. Claude Code joins when its user-level hooks
-// are implemented (sv-bj8.11).
+// admin" installs, in name order.
 func Administered() []Host {
-	return []Host{OpenCode{}}
+	return []Host{ClaudeCode{}, OpenCode{}}
 }
 
 // Lookup returns the known host with the given name.

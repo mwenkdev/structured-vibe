@@ -314,12 +314,13 @@ func (ClaudeCode) HasRegistration(projectRoot string) bool {
 	return err == nil && len(s.owned()) > 0
 }
 
-// Status implements Host. Registration is current when the published name
-// points at this project's marketplace with the plugin enabled; other
-// svibe-owned entries are stale (D3). Both are warnings, never failures.
-// Integration warnings arrive with the user-level hooks (sv-bj8.11).
-func (ClaudeCode) Status(projectRoot, _ string) Status {
+// Status implements Host. The user-level hooks are reported missing or not
+// current (D4). Registration is current when the published name points at
+// this project's marketplace with the plugin enabled; other svibe-owned
+// entries are stale (D3). All are warnings, never failures.
+func (c ClaudeCode) Status(projectRoot, home string) Status {
 	var st Status
+	c.integrationStatus(home, &st)
 	if projectRoot == "" {
 		return st
 	}

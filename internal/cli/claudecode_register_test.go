@@ -65,7 +65,7 @@ func TestInitAddClaudeCodeSyncsAndRegisters(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	fake := claudefake.New()
 
 	r, warns := parseClaudeInit(t, runClaude(t, configHome, repo, m, fake, nil,
@@ -123,7 +123,7 @@ func TestInitWithoutClaudeStillSucceeds(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	fake := claudefake.New()
 	fake.Missing = true
 
@@ -149,7 +149,7 @@ func TestInitPendingWhenSyncFails(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	fake := claudefake.New()
 	missing := func() diag.Diagnostics {
 		var d diag.Diagnostics
@@ -183,7 +183,7 @@ func TestInitLeavesAnIgnoredLocalSettingsAlone(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
@@ -219,7 +219,7 @@ func TestRemoveClaudeCodeHarness(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	fake := claudefake.New()
 	run := func(args ...string) runOutput { return runClaude(t, configHome, repo, m, fake, nil, args...) }
 
@@ -267,7 +267,7 @@ func TestRemoveLastHarnessClaudeCode(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	fake := claudefake.New()
 	run := func(args ...string) runOutput { return runClaude(t, configHome, repo, m, fake, nil, args...) }
 
@@ -294,7 +294,7 @@ func TestStatusReportsStaleClaudeRegistration(t *testing.T) {
 	configHome := t.TempDir()
 	m := newCore(t, configHome, "sv-plan")
 	repo := newRepo(t)
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	fake := claudefake.New()
 	if got := runClaude(t, configHome, repo, m, fake, nil, "init", "--add-harness", "claude-code"); got.err != nil {
 		t.Fatalf("init: %v\n%s", got.err, got.stderr)
@@ -329,7 +329,7 @@ func TestMovedRepositoryReregistersAndRemovesBoth(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	setupHome(t)
 	fake := claudefake.New()
 
 	if got := runClaude(t, configHome, repo, m, fake, nil, "init", "--add-harness", "claude-code"); got.err != nil {

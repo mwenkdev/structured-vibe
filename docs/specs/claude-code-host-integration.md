@@ -400,6 +400,13 @@ infrastructure, and per-project behavior comes from the repository.
   hand, the same stance `RegisterSnapshotPath` takes for `opencode.json`.
   Key order may change on rewrite. Comments are not a concern because the
   file is strict JSON.
+- **Location and executable (sv-bj8.11).** The file is
+  `$CLAUDE_CONFIG_DIR/settings.json` when Claude Code's `CLAUDE_CONFIG_DIR`
+  is set, since that is where Claude Code reads it, and
+  `~/.claude/settings.json` otherwise. A settings file that is a symlink is
+  written through to its target, so a dotfiles link survives. Setup refuses
+  to run from an executable whose basename is not `svibe` or `svibe.exe`,
+  because it could not recognize the entries it wrote as its own.
 - **Update.** `svibe admin update` (all hosts, or `claude-code`) rewrites
   svibe-owned entries to the current binary path and event set. "Installed
   and current" means the svibe-owned entries exactly equal the desired set.

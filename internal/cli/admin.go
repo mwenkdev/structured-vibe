@@ -60,8 +60,17 @@ func (r *adminResult) PrintHuman(w io.Writer) {
 			fmt.Fprintf(w, "%s: already current (%s)\n", t.Host, t.Path)
 		}
 	}
-	if r.Action == "setup" {
-		fmt.Fprintln(w, "\nRestart OpenCode to load the integration.")
+	if r.Action != "setup" {
+		return
+	}
+	for _, t := range r.Targets {
+		switch {
+		case !t.Installed:
+		case t.Host == hostint.OpenCodeName:
+			fmt.Fprintln(w, "\nRestart OpenCode to load the integration.")
+		case t.Host == hostint.ClaudeCodeName:
+			fmt.Fprintln(w, "\nNew Claude Code sessions run the svibe hooks; restart any open session.")
+		}
 	}
 }
 

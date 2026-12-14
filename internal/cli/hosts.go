@@ -35,8 +35,13 @@ func projectHosts(e *Env, harnesses []string) ([]hostint.Host, diag.Diagnostics)
 // change the machine's Claude Code configuration.
 var defaultClaudeRunner hostint.ClaudeRunner
 
-// withRunner gives a Claude Code host this command's claude runner. Every
-// host the commands use passes through it.
+// defaultSvibePath is the svibe path the Claude Code hooks run when
+// Env.SvibePath is empty; "" means the running executable. The package tests
+// replace it, because the test binary is not named svibe.
+var defaultSvibePath string
+
+// withRunner gives a Claude Code host this command's claude runner and svibe
+// path. Every host the commands use passes through it.
 func (e *Env) withRunner(h hostint.Host) hostint.Host {
 	cc, ok := h.(hostint.ClaudeCode)
 	if !ok {
@@ -45,6 +50,10 @@ func (e *Env) withRunner(h hostint.Host) hostint.Host {
 	cc.Runner = e.ClaudeRunner
 	if cc.Runner == nil {
 		cc.Runner = defaultClaudeRunner
+	}
+	cc.Executable = e.SvibePath
+	if cc.Executable == "" {
+		cc.Executable = defaultSvibePath
 	}
 	return cc
 }

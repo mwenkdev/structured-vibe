@@ -27,6 +27,19 @@ func newRelease(t *testing.T, configHome string) managed.Manifest {
 	return manifestFor(t, configHome, hostint.ManagedPluginPath)
 }
 
+// targetOf returns the result for one host; bare update reports every
+// administered host, in name order.
+func targetOf(t *testing.T, res adminResult, host string) adminTargetInfo {
+	t.Helper()
+	for _, tg := range res.Targets {
+		if tg.Host == host {
+			return tg
+		}
+	}
+	t.Fatalf("no %s target in %+v", host, res.Targets)
+	return adminTargetInfo{}
+}
+
 func adminResultOf(t *testing.T, stdout string) adminResult {
 	t.Helper()
 	var env struct {
@@ -154,7 +167,7 @@ func TestAdminUpdateRefreshesStalePlugin(t *testing.T) {
 	}
 
 	res := adminResultOf(t, got.stdout)
-	if !res.Targets[0].Changed {
+	if !targetOf(t, res, "opencode").Changed {
 		t.Error("update should have refreshed the stale integration")
 	}
 
@@ -178,8 +191,10 @@ func TestAdminUpdateSkipsUninstalledHost(t *testing.T) {
 	}
 
 	res := adminResultOf(t, got.stdout)
-	if !res.Targets[0].Skipped {
-		t.Errorf("uninstalled host should be skipped, got %+v", res.Targets[0])
+	for _, host := range []string{"claude-code", "opencode"} {
+		if tg := targetOf(t, res, host); !tg.Skipped {
+			t.Errorf("uninstalled host should be skipped, got %+v", tg)
+		}
 	}
 	if _, err := os.Stat(hostint.InstalledPluginPath(home)); err == nil {
 		t.Error("update must not install a host that was never set up")
@@ -283,8 +298,8 @@ func TestAdminRemoveDeletesOnlyThePlugin(t *testing.T) {
 	// Removed integrations are not reinstalled by a bare update.
 	up := adminResultOf(t, runCLIWithManifest(t, configHome, t.TempDir(), m,
 		"admin", "update", "--json").stdout)
-	if !up.Targets[0].Skipped {
-		t.Errorf("update after remove should skip, got %+v", up.Targets[0])
+	if tg := targetOf(t, up, "opencode"); !tg.Skipped {
+		t.Errorf("update after remove should skip, got %+v", tg)
 	}
 	if _, err := os.Stat(hostint.InstalledPluginPath(home)); !os.IsNotExist(err) {
 		t.Error("update reinstalled a removed integration")

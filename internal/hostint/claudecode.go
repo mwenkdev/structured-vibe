@@ -42,14 +42,16 @@ const marketplacePrefix = "structured-vibe-"
 
 // ClaudeCode is the Claude Code host.
 //
-// It publishes the snapshot and registers it through the claude CLI
-// (claudecode_register.go). The user-level hooks that admin installs and
-// sync verifies arrive with sv-bj8.11; until then VerifyIntegration passes
-// and admin does not offer this host.
+// It publishes the snapshot, registers it through the claude CLI
+// (claudecode_register.go), and installs the user-level hooks that run
+// "svibe hook claude-code" (claudecode_hooks.go).
 type ClaudeCode struct {
 	// Runner runs the claude CLI; nil runs the real executable. Tests set
 	// it so they never touch the machine's Claude Code configuration.
 	Runner ClaudeRunner
+	// Executable is the svibe path the hooks run; "" uses the running
+	// executable. Tests set it to a fixed path.
+	Executable string
 }
 
 var _ Host = ClaudeCode{}
@@ -185,26 +187,4 @@ func writeJSON(path string, v any) error {
 		return err
 	}
 	return os.WriteFile(path, buf.Bytes(), 0o644)
-}
-
-// VerifyIntegration implements Host. It passes until the user-level hooks
-// exist to verify (sv-bj8.11).
-func (ClaudeCode) VerifyIntegration(string) diag.Diagnostics { return nil }
-
-// InstallIntegration implements Host. Admin does not offer Claude Code until
-// its hooks are implemented (sv-bj8.11); see Administered.
-func (ClaudeCode) InstallIntegration(string, string) (string, bool, diag.Diagnostics) {
-	var d diag.Diagnostics
-	d.Errorf("hostint.claude-code.not-installable", "",
-		"installing the Claude Code integration is not implemented in this svibe")
-	return "", false, d
-}
-
-// IntegrationInstalled implements Host.
-func (ClaudeCode) IntegrationInstalled(string) bool { return false }
-
-// RemoveIntegration implements Host. There is no Claude Code integration to
-// remove until its hooks exist (sv-bj8.11).
-func (ClaudeCode) RemoveIntegration(string) (string, bool, diag.Diagnostics) {
-	return "", false, nil
 }
