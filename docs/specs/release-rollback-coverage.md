@@ -1,11 +1,13 @@
 # Specification: Release Rollback Coverage
 
 Bead: `sv-29u`
-Status: revision 4 — third-round review finding adjudicated, ready for
-decomposition
-Authoritative for release mechanics: `docs/specs/releasing.md`. This
-specification amends it; where the two disagree, `releasing.md` must be updated
-rather than reinterpreted.
+Status: historical — revision 4 describes the former publish-first workflow.
+The immutable, draft-first workflow is specified in
+[releasing.md](releasing.md), which supersedes the release mechanics below.
+In the former workflow, both
+[manual cancellation](https://github.com/mwenkdev/structured-vibe/actions/runs/34726280788)
+and a [job timeout](https://github.com/mwenkdev/structured-vibe/actions/runs/34726338633)
+reached the rollback step with a `cancelled` conclusion on `7fa87af`.
 
 Revision 3 preserved the revision 1 adjudications and resolved the second-round
 `sv-review` findings: R-5 rollback-script availability, R-6 timeout-probe

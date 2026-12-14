@@ -63,7 +63,7 @@ Commands that publish a coherent generated state should either complete successf
 
 `svibe sync` is transactional per host: a failure before publication changes nothing for any host, and publication is atomic per host (13.5).
 
-The release process is also transactional: a full release and its tag exist only if the release pipeline succeeds. Prereleases are exempt; `docs/specs/releasing.md` is authoritative for the release invariant and its exceptions.
+The release process is also transactional: a release is published only after its artifacts are built, verified, and attached to a draft. See [releasing.md](releasing.md) for the publication and draft-cleanup rules.
 
 ### 2.6 Advisory capability tiers
 
@@ -1200,7 +1200,7 @@ Core rules:
 - generated output is disposable;
 - managed release files are inspectable but unsupported when modified;
 - missing managed files are fatal;
-- synchronization and full releases are transactional (see `docs/specs/releasing.md` for the prerelease exemption);
+- synchronization and release publication are transactional (see [releasing.md](releasing.md));
 - important state lives in files, not hidden services;
 - future capability should be earned by real usage.
 

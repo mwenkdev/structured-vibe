@@ -37,7 +37,7 @@ Managed files installed by a svibe release are inspectable but local modificatio
 
 Do not modify release automation without reading `docs/specs/releasing.md`.
 
-The release invariant is transactional: any non-success release-pipeline conclusion rolls back the GitHub release and associated tag. Prereleases are exempt from rollback; `docs/specs/releasing.md` is authoritative for the exact rule and its exceptions.
+`docs/specs/releasing.md` is authoritative for the draft-first release transaction and cleanup policy.
 
 ## When Unsure
 
@@ -189,4 +189,3 @@ and their dependency edges.
   bd's **embedded** Dolt engine reads that same keypair, so no
   `DOLT_REMOTE_USER` / `DOLT_REMOTE_PASSWORD` is needed. Verify with
   `dolt creds check`.
-
