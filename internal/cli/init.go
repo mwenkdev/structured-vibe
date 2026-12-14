@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/mwenkdev/structured-vibe/internal/atomicfile"
 	"github.com/mwenkdev/structured-vibe/internal/cliout"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/hostint"
+	"github.com/mwenkdev/structured-vibe/internal/lock"
 	"github.com/mwenkdev/structured-vibe/internal/pack"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
 	"github.com/mwenkdev/structured-vibe/internal/sync"
@@ -218,14 +220,25 @@ func runInit(e *Env, args []string) error {
 		Deactivated: []initDeactivation{},
 	}
 
+	// Nothing is written before every removed harness is locked, so a sync in
+	// progress fails init with the project unchanged (D12).
+	locks, ld := lockRemovedHosts(e, root, removes)
+	d.Extend(ld)
+	if ld.HasErrors() {
+		out.Emit(false, d, nil)
+		return Failure
+	}
+	defer locks.release()
+
 	if _, err := os.Stat(manifestPath); err == nil {
 		res.AlreadyDone = true
 		declared, hd := manageHarnesses(e, root, manifestPath, adds, removes, res)
 		d.Extend(hd)
 		res.DeclaredHarnesses = nonNil(declared)
 		if !hd.HasErrors() {
-			deactivateHosts(e, root, removes, res, &d)
+			deactivateHosts(e, root, removes, locks, res, &d)
 		}
+		locks.release() // prepareClaudeCode may run a sync
 		// Re-running init on an existing pack still repairs host registration,
 		// which is how a user recovers after editing opencode.json by hand.
 		// It registers only the declared harnesses.
@@ -272,8 +285,9 @@ func runInit(e *Env, args []string) error {
 	d.Extend(hd)
 	res.DeclaredHarnesses = nonNil(declared)
 	if !hd.HasErrors() {
-		deactivateHosts(e, root, removes, res, &d)
+		deactivateHosts(e, root, removes, locks, res, &d)
 	}
+	locks.release() // prepareClaudeCode may run a sync
 
 	// Point each declared host at the generated snapshot; undeclared hosts
 	// are not touched, so a project without OpenCode gets no opencode.json.
@@ -321,15 +335,55 @@ func registerHosts(e *Env, root string, declared []string, res *initResult,
 	return hosts
 }
 
+// hostLocks holds the sync locks of the harnesses being removed, by name. A
+// host that never published has no entry.
+type hostLocks map[string]*lock.Lock
+
+// release drops every lock. Calling it again is a no-op.
+func (l hostLocks) release() {
+	for _, lk := range l {
+		_ = lk.Release()
+	}
+}
+
+// lockRemovedHosts takes the sync lock of every harness in removes, in sorted
+// order like sync (D10). If one cannot be taken it releases the others and
+// returns the error.
+func lockRemovedHosts(e *Env, root string, removes []string) (hostLocks, diag.Diagnostics) {
+	var d diag.Diagnostics
+	configHome, _ := paths.ConfigHome()
+	names := append([]string(nil), removes...)
+	sort.Strings(names)
+
+	locks := hostLocks{}
+	for _, name := range names {
+		h, ok := e.lookupHost(name)
+		if !ok {
+			continue // deactivateHosts reports it
+		}
+		lk, ld := sync.LockSnapshot(h.SnapshotRoot(root, configHome))
+		d.Extend(ld)
+		if ld.HasErrors() {
+			locks.release()
+			return nil, d
+		}
+		if lk != nil {
+			locks[name] = lk
+		}
+	}
+	return locks, d
+}
+
 // deactivateHosts undoes each removed harness in this repository (D12): the
 // host-side registration, then the published snapshot under the host's sync
-// lock. It runs after the manifest edit, whose legacy migration must still
-// see the evidence that deactivation removes, and only when that edit
-// succeeded, because the manifest is the source of truth. It works for a
-// harness that is no longer declared, which is the cleanup path after a hand
-// edit. A host-side failure is a warning from the host; the snapshot is still
-// removed.
-func deactivateHosts(e *Env, root string, removes []string, res *initResult, d *diag.Diagnostics) {
+// lock, which lockRemovedHosts already took. It runs after the manifest edit,
+// whose legacy migration must still see the evidence that deactivation
+// removes, and only when that edit succeeded, because the manifest is the
+// source of truth. It works for a harness that is no longer declared, which is
+// the cleanup path after a hand edit. A host-side failure is a warning from
+// the host; the snapshot is still removed.
+func deactivateHosts(e *Env, root string, removes []string, locks hostLocks, res *initResult,
+	d *diag.Diagnostics) {
 	configHome, _ := paths.ConfigHome()
 	for _, name := range removes {
 		h, ok := e.lookupHost(name)
@@ -339,7 +393,7 @@ func deactivateHosts(e *Env, root string, removes []string, res *initResult, d *
 		}
 		cfgPath, unregistered, hd := h.Deactivate(root)
 		d.Extend(hd)
-		removed, sd := sync.RemoveSnapshot(h.SnapshotRoot(root, configHome), h.SwapUnit())
+		removed, sd := sync.RemoveSnapshot(h.SnapshotRoot(root, configHome), h.SwapUnit(), locks[name])
 		d.Extend(sd)
 		x := initDeactivation{Name: name, Unregistered: unregistered, SnapshotRemoved: removed}
 		if unregistered {

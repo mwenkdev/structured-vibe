@@ -683,7 +683,13 @@ deactivates that host for this repository:
 
 Rules:
 
-- The snapshot step takes the host's sync lock, so it cannot race a sync.
+- **Locks first (sv-bj8.14).** Init takes the sync lock of every removed
+  harness, in sorted host-name order, before it writes anything, and holds
+  them until deactivation ends. If one is held, init releases the others and
+  fails with the project unchanged, as in D10 step 1. Otherwise the manifest
+  line could be gone while the published snapshot, which is legacy evidence
+  (D1), stays and later migrates the project back to `[opencode]`. A snapshot
+  root that does not exist is not created just to lock it.
 - Every step is idempotent. A step with nothing to undo succeeds.
 - **Partial failure.** If a host-side step fails, for example because
   `claude` is not on `PATH`, init still updates the manifest and removes the

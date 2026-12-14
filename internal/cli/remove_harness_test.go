@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,6 +140,125 @@ func TestRemoveHarnessFailsWhileSyncHoldsTheLock(t *testing.T) {
 	}
 	if !sync.Published(paths.OpenCodeSnapshotDir(repo), sync.SkillsDirName) {
 		t.Error("the snapshot was deleted without the lock")
+	}
+}
+
+// repoFiles maps every file in repo to its content, except Git's own files and
+// the sync lock files, whose content is diagnostics only.
+func repoFiles(t *testing.T, repo string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(repo, func(p string, e fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case e.IsDir() && e.Name() == ".git":
+			return filepath.SkipDir
+		case e.IsDir() || e.Name() == sync.LockFileName:
+			return nil
+		}
+		files[p] = readFile(t, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// expectLockedNoChange runs init with args while the lock in snapshotRoot is
+// held, and requires the lock-held error with no file in repo changed.
+func expectLockedNoChange(t *testing.T, repo, snapshotRoot string,
+	run func(args ...string) runOutput, args ...string) {
+	t.Helper()
+	before := repoFiles(t, repo)
+	lk, err := lock.Acquire(filepath.Join(snapshotRoot, sync.LockFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := run(append([]string{"init"}, args...)...)
+	if err := lk.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if got.err == nil || !strings.Contains(got.stderr, "(sync.locked)") {
+		t.Fatalf("want sync.locked, got err=%v\n%s", got.err, got.stderr)
+	}
+	if after := repoFiles(t, repo); !maps.Equal(before, after) {
+		t.Errorf("a held lock must leave the project unchanged\nbefore: %v\nafter: %v", before, after)
+	}
+}
+
+// TestRemoveLastHarnessUnderHeldLockChangesNothing: otherwise the leftover
+// snapshot of a project with no harnesses: line is legacy evidence, and the
+// next init migrates it back to [opencode] (sv-bj8.14).
+func TestRemoveLastHarnessUnderHeldLockChangesNothing(t *testing.T) {
+	configHome := t.TempDir()
+	m := newCore(t, configHome, "sv-plan")
+	repo := newRepo(t)
+	setupHome(t)
+	run := func(args ...string) runOutput { return runHost(t, configHome, repo, m, args...) }
+	for _, args := range [][]string{{"init", "--add-harness", "opencode"}, {"sync"}} {
+		if got := run(args...); got.err != nil {
+			t.Fatalf("%v: %v\n%s", args, got.err, got.stderr)
+		}
+	}
+
+	expectLockedNoChange(t, repo, paths.OpenCodeSnapshotDir(repo), run, "--remove-harness", "opencode")
+
+	// Once the lock is free the same command reaches the off state.
+	deact := parseDeactivated(t, run("init", "--remove-harness", "opencode", "--json"))
+	if len(deact) != 1 || deact[0] != (deactivatedJSON{"opencode", true, true}) {
+		t.Fatalf("deactivated = %+v", deact)
+	}
+	if _, present := declared(t, repo); present || hostint.HasLegacyEvidence(repo) {
+		t.Error("the retry did not reach the off state")
+	}
+}
+
+// TestRemoveTwoHarnessesWithOneLockHeld: a lock held on either host leaves
+// both untouched, and the lock that was acquired is released again.
+func TestRemoveTwoHarnessesWithOneLockHeld(t *testing.T) {
+	_, repo, run := publishedOpenCodeRepo(t)
+	both := []string{"--remove-harness", "opencode", "--remove-harness", "claude-code"}
+	for _, root := range []string{
+		paths.OpenCodeSnapshotDir(repo),
+		hostint.ClaudeCode{}.SnapshotRoot(repo, ""),
+	} {
+		expectLockedNoChange(t, repo, root, run, both...)
+	}
+
+	deact := parseDeactivated(t, run(append([]string{"init", "--json"}, both...)...))
+	if len(deact) != 2 || !deact[0].SnapshotRemoved || !deact[1].SnapshotRemoved {
+		t.Fatalf("deactivated = %+v", deact)
+	}
+}
+
+// TestFirstInitRemovingHarnessUnderHeldLock: a legacy OpenCode project with no
+// pack yet gets no pack either when the lock is held.
+func TestFirstInitRemovingHarnessUnderHeldLock(t *testing.T) {
+	_, repo, run := publishedOpenCodeRepo(t)
+	for _, p := range []string{
+		manifestPathOf(repo),
+		filepath.Join(paths.ProjectPackDir(repo), "skills"),
+		filepath.Join(repo, ".gitignore"),
+	} {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !hostint.HasLegacyEvidence(repo) {
+		t.Fatal("setup: expected legacy evidence")
+	}
+	expectLockedNoChange(t, repo, paths.OpenCodeSnapshotDir(repo), run, "--remove-harness", "opencode")
+}
+
+// TestRepeatedRemoveHarnessFlag: naming a harness twice deactivates it once.
+func TestRepeatedRemoveHarnessFlag(t *testing.T) {
+	_, _, run := publishedOpenCodeRepo(t)
+	deact := parseDeactivated(t, run("init", "--json",
+		"--remove-harness", "opencode", "--remove-harness", "opencode"))
+	if len(deact) != 1 || deact[0] != (deactivatedJSON{"opencode", true, true}) {
+		t.Fatalf("deactivated = %+v", deact)
 	}
 }
 

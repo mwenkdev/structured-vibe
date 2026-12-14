@@ -15,7 +15,7 @@ func TestRemoveSnapshotKeepsRootAndLock(t *testing.T) {
 	f.publishAll("fp-1")
 	root := f.roots["a"]
 
-	removed, d := RemoveSnapshot(root, SkillsDirName)
+	removed, d := RemoveSnapshot(root, SkillsDirName, nil)
 	if d.HasErrors() || !removed {
 		t.Fatalf("removed=%v errs=%+v", removed, d.Errors())
 	}
@@ -34,7 +34,7 @@ func TestRemoveSnapshotKeepsRootAndLock(t *testing.T) {
 	}
 
 	// Idempotent: nothing left to undo is a success.
-	removed, d = RemoveSnapshot(root, SkillsDirName)
+	removed, d = RemoveSnapshot(root, SkillsDirName, nil)
 	if d.HasErrors() || removed {
 		t.Fatalf("second run: removed=%v errs=%+v", removed, d.Errors())
 	}
@@ -42,7 +42,7 @@ func TestRemoveSnapshotKeepsRootAndLock(t *testing.T) {
 
 func TestRemoveSnapshotMissingRootIsANoOp(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "never-synced")
-	removed, d := RemoveSnapshot(root, SkillsDirName)
+	removed, d := RemoveSnapshot(root, SkillsDirName, nil)
 	if d.HasErrors() || removed {
 		t.Fatalf("removed=%v errs=%+v", removed, d.Errors())
 	}
@@ -60,7 +60,7 @@ func TestRemoveSnapshotFailsWhileSyncHoldsTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	removed, d := RemoveSnapshot(root, SkillsDirName)
+	removed, d := RemoveSnapshot(root, SkillsDirName, nil)
 	_ = lk.Release()
 
 	if removed || !hasCode(d.Errors(), "sync.locked") {
@@ -83,7 +83,7 @@ func TestSyncFailsWhileRemovalHoldsTheLock(t *testing.T) {
 	}
 	t.Cleanup(func() { removeHook = nil })
 
-	if _, d := RemoveSnapshot(f.roots["a"], SkillsDirName); d.HasErrors() {
+	if _, d := RemoveSnapshot(f.roots["a"], SkillsDirName, nil); d.HasErrors() {
 		t.Fatalf("remove: %+v", d.Errors())
 	}
 	if res != nil || !syncErrs {
@@ -91,6 +91,39 @@ func TestSyncFailsWhileRemovalHoldsTheLock(t *testing.T) {
 	}
 	if Published(f.roots["a"], SkillsDirName) {
 		t.Error("the blocked sync must not have republished")
+	}
+}
+
+// TestRemoveSnapshotUnderACallersLock: a lock taken ahead with LockSnapshot is
+// used for the removal and stays held until the caller releases it.
+func TestRemoveSnapshotUnderACallersLock(t *testing.T) {
+	f := newFleet(t, "a")
+	f.publishAll("fp-1")
+	root := f.roots["a"]
+
+	lk, d := LockSnapshot(root)
+	if lk == nil || d.HasErrors() {
+		t.Fatalf("LockSnapshot: lk=%v errs=%+v", lk, d.Errors())
+	}
+	removed, d := RemoveSnapshot(root, SkillsDirName, lk)
+	if d.HasErrors() || !removed || Published(root, SkillsDirName) {
+		t.Fatalf("removed=%v errs=%+v", removed, d.Errors())
+	}
+	if again, d := LockSnapshot(root); again != nil || !hasCode(d.Errors(), "sync.locked") {
+		t.Errorf("the caller's lock was released by the removal; errs=%+v", d.Errors())
+	}
+	if err := lk.Release(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLockSnapshotMissingRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "never-synced")
+	if lk, d := LockSnapshot(root); lk != nil || d.HasErrors() {
+		t.Fatalf("lk=%v errs=%+v", lk, d.Errors())
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Error("locking must not create a snapshot root")
 	}
 }
 

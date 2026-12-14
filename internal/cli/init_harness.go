@@ -12,13 +12,16 @@ import (
 	"github.com/mwenkdev/structured-vibe/internal/pack"
 )
 
-// harnessFlag collects a repeatable --add-harness or --remove-harness.
+// harnessFlag collects a repeatable --add-harness or --remove-harness. A name
+// given twice counts once.
 type harnessFlag []string
 
 func (f *harnessFlag) String() string { return strings.Join(*f, ",") }
 
 func (f *harnessFlag) Set(v string) error {
-	*f = append(*f, v)
+	if !contains(*f, v) {
+		*f = append(*f, v)
+	}
 	return nil
 }
 
