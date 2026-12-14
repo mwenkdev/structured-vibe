@@ -177,3 +177,51 @@ func TestShippedRegistryIsValid(t *testing.T) {
 		}
 	}
 }
+
+// TestShippedRegistryClaudeCodeSpellings covers the bare model IDs Claude Code
+// reports, alongside the provider/id spellings other hosts report.
+func TestShippedRegistryClaudeCodeSpellings(t *testing.T) {
+	r, d := Load(filepath.Join("..", "..", "config", "models.yaml"))
+	if d.HasErrors() {
+		t.Fatalf("shipped registry is invalid: %+v", d.Errors())
+	}
+
+	tests := []struct {
+		external string
+		wantID   string
+		wantTier Tier
+	}{
+		{"claude-opus-5-5", "claude-opus-5-5", TierA},
+		{"claude-opus-5", "claude-opus-5", TierA},
+		{"claude-opus-5-fast", "claude-opus-5-fast", TierA},
+		{"claude-opus-4-8", "claude-opus-4-8", TierA},
+		{"claude-opus-4-8-fast", "claude-opus-4-8-fast", TierA},
+		{"claude-opus-4-7", "claude-opus-4-7", TierA},
+		{"claude-opus-4-6", "claude-opus-4-6", TierA},
+		{"claude-opus-4-5", "claude-opus-4-5", TierA},
+		{"claude-opus-4-5-20251101", "claude-opus-4-5", TierA},
+		{"claude-sonnet-5-5", "claude-sonnet-5-5", TierB},
+		{"claude-sonnet-5", "claude-sonnet-5", TierB},
+		{"claude-sonnet-4-6", "claude-sonnet-4-6", TierB},
+		{"claude-sonnet-4-5", "claude-sonnet-4-5", TierB},
+		{"claude-sonnet-4-5-20250929", "claude-sonnet-4-5", TierB},
+		{"claude-haiku-5-5", "claude-haiku-5-5", TierC},
+		{"claude-haiku-4-5", "claude-haiku-4-5", TierC},
+		{"claude-haiku-4-5-20251001", "claude-haiku-4-5", TierC},
+
+		{"anthropic/claude-opus-5", "claude-opus-5", TierA},
+		{"openrouter/anthropic/claude-haiku-4.5", "claude-haiku-4-5", TierC},
+
+		// Matching stays exact: no suffix stripping.
+		{"claude-opus-5-5[1m]", "", TierUnknown},
+		{"claude-haiku-5-5-20990101", "", TierUnknown},
+	}
+
+	for _, tt := range tests {
+		m, _ := r.Lookup(tt.external)
+		if m.ID != tt.wantID || m.Tier != tt.wantTier {
+			t.Errorf("Lookup(%q) = %q tier %s, want %q tier %s",
+				tt.external, m.ID, m.Tier, tt.wantID, tt.wantTier)
+		}
+	}
+}

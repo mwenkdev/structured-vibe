@@ -5,7 +5,7 @@ package managed
 // expected is the managed runtime payload shipped with this release,
 // keyed by path relative to the svibe config root.
 var expected = map[string]string{
-	"config/models.yaml":               "4f98628b2914888866a4b1d49ee63085025ba9a39c6ed5ff7a86cbdf0a746c3a",
+	"config/models.yaml":               "3a0932c9491da23d24fd813dda6443682baa121732e4b891cd32a388f950dc48",
 	"core/skills/sv-beads/SKILL.md":    "ba1fee94d46858dc69942230c9d32f57b0670e5c92cf07aeeaf844ee31af04e5",
 	"core/skills/sv-execute/SKILL.md":  "f5d24acc9b6989af1d4cf733bc94f8d4ba93ccef8b567940bdeac7c7bb758a7e",
 	"core/skills/sv-finalize/SKILL.md": "ded2787220cb85a35b08facc14276df3c4090e0d14e5a685620206c474039398",
