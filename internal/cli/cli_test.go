@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,9 +38,19 @@ func runCLIWithManifest(t *testing.T, configHome, cwd string, m managed.Manifest
 	t.Setenv(paths.ConfigHomeEnv, configHome)
 
 	var out, errw bytes.Buffer
-	e := &Env{Stdout: &out, Stderr: &errw, Cwd: cwd, Manifest: m}
+	e := &Env{Stdout: &out, Stderr: &errw, Cwd: cwd, Manifest: m, LookPath: openCodeOnPath}
 	err := Run(e, args)
 	return runOutput{stdout: out.String(), stderr: errw.String(), err: err}
+}
+
+// openCodeOnPath describes a machine with OpenCode installed and nothing
+// else, so init's harness detection is the same on every machine running the
+// tests. Detection itself is tested with explicit lookups.
+func openCodeOnPath(file string) (string, error) {
+	if file == "opencode" {
+		return "/usr/bin/opencode", nil
+	}
+	return "", exec.ErrNotFound
 }
 
 // manifestFor computes a manifest describing the managed files currently
@@ -438,7 +449,7 @@ func TestModifiedManagedFileWarnsInEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runCLIWithManifest(t, configHome, newRepo(t), m, "resolve", "--json")
+	got := runCLIWithManifest(t, configHome, newHarnessRepo(t), m, "resolve", "--json")
 	if got.err != nil {
 		t.Fatalf("a modified managed file must not fail the command: %v", got.err)
 	}
@@ -486,7 +497,7 @@ func TestExtraCoreSkillDirectoryNotDiscovered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := runCLIWithManifest(t, configHome, newRepo(t), m, "resolve", "--json")
+	got := runCLIWithManifest(t, configHome, newHarnessRepo(t), m, "resolve", "--json")
 	if got.err != nil {
 		t.Fatalf("resolve failed: %v\n%s", got.err, got.stderr)
 	}

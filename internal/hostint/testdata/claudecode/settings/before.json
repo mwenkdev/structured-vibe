@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "model": "opus",
+  "env": {
+    "MAX_THINKING_TOKENS": "31999",
+    "NOTE": "café <&> ünïcode"
+  },
+  "permissions": {
+    "allow": ["Bash(make check)", "Read(~/notes/**)"],
+    "deny": []
+  },
+  "cleanupPeriodDays": 99999999999999999999,
+  "includeCoAuthoredBy": false,
+  "statusLine": {"type": "command", "command": "~/bin/status.sh && echo ok"},
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{"type": "command", "command": "~/bin/audit.sh", "timeout": 30}]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {"type": "command", "command": "\"/usr/local/old place/svibe\" hook claude-code"},
+          {"type": "command", "command": "~/bin/skill-log.sh"}
+        ]
+      }
+    ],
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "bd prime"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "notify-send done"}]}
+    ],
+    "Notification": []
+  },
+  "enabledPlugins": {"beads@beads": true}
+}

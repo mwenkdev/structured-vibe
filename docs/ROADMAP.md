@@ -216,7 +216,8 @@ blocked work, verification state, and the reason for any stop.
 Expand beyond OpenCode where another host can support Structured Vibe's core
 workflow and capability model without compromising the local-first design.
 
-Claude Code is an obvious candidate for evaluation.
+Claude Code is supported alongside OpenCode. Other hosts remain candidates for
+evaluation.
 
 ## Deferred
 

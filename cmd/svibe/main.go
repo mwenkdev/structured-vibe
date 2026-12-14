@@ -13,7 +13,7 @@ import (
 )
 
 func main() {
-	e := &cli.Env{Stdout: os.Stdout, Stderr: os.Stderr}
+	e := &cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 
 	err := cli.Run(e, os.Args[1:])
 	if err == nil {

@@ -15,12 +15,15 @@ import (
 
 	"github.com/mwenkdev/structured-vibe/internal/bd"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
+	"github.com/mwenkdev/structured-vibe/internal/hostint"
 	"github.com/mwenkdev/structured-vibe/internal/managed"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
 )
 
 // Env carries process context so commands stay testable.
 type Env struct {
+	// Stdin carries hook payloads (svibe hook); nil reads as empty.
+	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
 	Cwd    string
@@ -29,13 +32,39 @@ type Env struct {
 	// describe a constructed installation; production leaves it nil.
 	Manifest managed.Manifest
 
-	// VerifyIntegration overrides the host-integration precondition. Tests
-	// set this to describe an installed host; production leaves it nil.
+	// VerifyIntegration overrides the OpenCode host-integration
+	// precondition. Tests set this to describe an installed host; production
+	// leaves it nil. It applies to OpenCode only; other hosts verify through
+	// their own implementation.
 	VerifyIntegration func() diag.Diagnostics
+
+	// Hosts overrides the project's host set. Tests set this to add a fake
+	// host; production leaves it nil and projectHosts decides.
+	Hosts []hostint.Host
+
+	// LookPath overrides executable lookup for init's harness detection.
+	// Tests set this to describe which hosts are installed; production leaves
+	// it nil and exec.LookPath is used.
+	LookPath func(file string) (string, error)
+
+	// ClaudeRunner overrides claude CLI execution for the Claude Code host.
+	// Tests set this to describe a fake claude; production leaves it nil and
+	// the real executable runs.
+	ClaudeRunner hostint.ClaudeRunner
+
+	// SvibePath overrides the svibe executable path the Claude Code hooks
+	// run. Tests set it to a fixed path; production leaves it empty and the
+	// running executable is used.
+	SvibePath string
 
 	// BDRunner overrides bd process execution. Tests set this to describe a
 	// fake work graph; production leaves it nil and the real bd binary runs.
 	BDRunner bd.Runner
+
+	// SessionDir overrides where svibe hook keeps per-session state. Tests
+	// set it; production leaves it empty and the OS user cache directory is
+	// used.
+	SessionDir string
 
 	// pre holds diagnostics produced before dispatch, such as managed-file
 	// modification warnings, so commands can surface them in their envelope.
@@ -69,10 +98,11 @@ var commands = []Command{
 	{Name: "validate", Summary: "validate the active environment, or one pack", Run: runValidate},
 	{Name: "resolve", Summary: "show the resolved skill set and its provenance", Run: runResolve},
 	{Name: "advise", Summary: "compare a skill's capability recommendation to a model", Run: runAdvise},
-	{Name: "sync", Summary: "publish the resolved skill snapshot for the host", Run: runSync},
+	{Name: "sync", Summary: "publish the resolved skill snapshot for each harness", Run: runSync},
 	{Name: "status", Summary: "report whether generated output is current", Run: runStatus},
 	{Name: "progress", Summary: "report subtree progress for a bead", Run: runProgress},
-	{Name: "admin", Summary: "install or update host integrations (setup, update)", Run: runAdmin},
+	{Name: "admin", Summary: "install, update, or remove host integrations (setup, update, remove)", Run: runAdmin},
+	{Name: hookCommand, Summary: "handle a host hook event (run by host integrations)", Run: runHook},
 	{Name: "version", Summary: "print the svibe version", Run: runVersion},
 }
 
@@ -103,6 +133,11 @@ func Run(e *Env, args []string) error {
 	for _, c := range commands {
 		if c.Name != args[0] {
 			continue
+		}
+		// A hook must never disrupt its host, so it runs the integrity check
+		// itself and swallows a failure (multi-host spec D5).
+		if c.Name == hookCommand {
+			return c.Run(e, args[1:])
 		}
 		// Integrity is checked before executing any requested command,
 		// deliberately including innocuous ones (architecture 16.2).

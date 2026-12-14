@@ -1,0 +1,21 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/-repo/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/repo",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Skill",
+  "tool_input": {
+    "skill": "svibe:sv-plan"
+  },
+  "tool_response": {
+    "success": true,
+    "commandName": "svibe:sv-plan"
+  },
+  "tool_use_id": "toolu_016MKX6eedGC2oMqh1B7vKYH",
+  "duration_ms": 5
+}

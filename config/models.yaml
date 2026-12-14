@@ -41,10 +41,19 @@ version: 1
 
 models:
   # --- Anthropic: opus > sonnet > haiku -------------------------------------
+  #
+  # Claude Code reports bare model IDs, so each identity lists its bare spelling
+  # as an alias even where it equals the canonical ID: only aliases are matched.
+
+  claude-opus-5-5:
+    tier: A
+    aliases:
+      - claude-opus-5-5
 
   claude-opus-5:
     tier: A
     aliases:
+      - claude-opus-5
       - anthropic/claude-opus-5
       - openrouter/anthropic/claude-opus-5
       - openrouter/~anthropic/claude-opus-latest
@@ -52,43 +61,56 @@ models:
   claude-opus-5-fast:
     tier: A
     aliases:
+      - claude-opus-5-fast
       - anthropic/claude-opus-5-fast
       - openrouter/anthropic/claude-opus-5-fast
 
   claude-opus-4-8:
     tier: A
     aliases:
+      - claude-opus-4-8
       - anthropic/claude-opus-4-8
       - openrouter/anthropic/claude-opus-4.8
 
   claude-opus-4-8-fast:
     tier: A
     aliases:
+      - claude-opus-4-8-fast
       - anthropic/claude-opus-4-8-fast
       - openrouter/anthropic/claude-opus-4.8-fast
 
   claude-opus-4-7:
     tier: A
     aliases:
+      - claude-opus-4-7
       - anthropic/claude-opus-4-7
       - openrouter/anthropic/claude-opus-4.7
 
   claude-opus-4-6:
     tier: A
     aliases:
+      - claude-opus-4-6
       - anthropic/claude-opus-4-6
       - openrouter/anthropic/claude-opus-4.6
 
   claude-opus-4-5:
     tier: A
     aliases:
+      - claude-opus-4-5
+      - claude-opus-4-5-20251101
       - anthropic/claude-opus-4-5
       - anthropic/claude-opus-4-5-20251101
       - openrouter/anthropic/claude-opus-4.5
 
+  claude-sonnet-5-5:
+    tier: B
+    aliases:
+      - claude-sonnet-5-5
+
   claude-sonnet-5:
     tier: B
     aliases:
+      - claude-sonnet-5
       - anthropic/claude-sonnet-5
       - openrouter/anthropic/claude-sonnet-5
       - openrouter/~anthropic/claude-sonnet-latest
@@ -96,19 +118,29 @@ models:
   claude-sonnet-4-6:
     tier: B
     aliases:
+      - claude-sonnet-4-6
       - anthropic/claude-sonnet-4-6
       - openrouter/anthropic/claude-sonnet-4.6
 
   claude-sonnet-4-5:
     tier: B
     aliases:
+      - claude-sonnet-4-5
+      - claude-sonnet-4-5-20250929
       - anthropic/claude-sonnet-4-5
       - anthropic/claude-sonnet-4-5-20250929
       - openrouter/anthropic/claude-sonnet-4.5
 
+  claude-haiku-5-5:
+    tier: C
+    aliases:
+      - claude-haiku-5-5
+
   claude-haiku-4-5:
     tier: C
     aliases:
+      - claude-haiku-4-5
+      - claude-haiku-4-5-20251001
       - anthropic/claude-haiku-4-5
       - anthropic/claude-haiku-4-5-20251001
       - openrouter/anthropic/claude-haiku-4.5

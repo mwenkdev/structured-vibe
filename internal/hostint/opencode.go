@@ -1,6 +1,7 @@
-// Package hostint owns the OpenCode-specific parts of Structured Vibe:
-// locating the host's config, registering the generated snapshot, and
-// verifying the installed integration.
+// Package hostint owns the host-specific parts of Structured Vibe: locating
+// each host's config, registering the generated snapshot, laying it out, and
+// verifying the installed integration. Each host lives in its own file behind
+// the Host interface (host.go).
 //
 // Host semantics live here rather than in the resolver, so a future adapter
 // translates resolved output into host-native mechanisms without moving host
@@ -10,14 +11,187 @@ package hostint
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/mwenkdev/structured-vibe/internal/atomicfile"
 	"github.com/mwenkdev/structured-vibe/internal/diag"
 	"github.com/mwenkdev/structured-vibe/internal/paths"
+	"github.com/mwenkdev/structured-vibe/internal/sync"
 )
+
+// OpenCodeName is the OpenCode host name.
+const OpenCodeName = "opencode"
+
+// OpenCode is the OpenCode host. Its methods wrap the package functions
+// below, which predate the Host interface and remain its implementation.
+type OpenCode struct{}
+
+var _ Host = OpenCode{}
+
+// Name implements Host.
+func (OpenCode) Name() string { return OpenCodeName }
+
+// SnapshotRoot implements Host.
+func (OpenCode) SnapshotRoot(projectRoot, configHome string) string {
+	if projectRoot != "" {
+		return paths.OpenCodeSnapshotDir(projectRoot)
+	}
+	if configHome == "" {
+		return ""
+	}
+	return filepath.Join(paths.FallbackGeneratedDir(configHome), OpenCodeName)
+}
+
+// SwapUnit implements Host: OpenCode is pointed at the skills directory.
+func (OpenCode) SwapUnit() string { return sync.SkillsDirName }
+
+// StageSnapshot implements Host: one directory per winning skill.
+func (OpenCode) StageSnapshot(dir string, ctx PublishContext) diag.Diagnostics {
+	return sync.CopySkills(dir, ctx.Skills)
+}
+
+// VerifyIntegration implements Host.
+func (OpenCode) VerifyIntegration(home string) diag.Diagnostics {
+	return VerifyIntegration(home)
+}
+
+// InstallIntegration implements Host. An installation byte-identical to the
+// shipped one is left alone.
+func (OpenCode) InstallIntegration(configHome, home string) (string, bool, diag.Diagnostics) {
+	if matched, present := InstalledMatchesRelease(configHome, home); present && matched {
+		return InstalledPluginPath(home), false, nil
+	}
+	path, d := Install(configHome, home)
+	return path, !d.HasErrors(), d
+}
+
+// IntegrationInstalled implements Host: something is at the plugin path,
+// usable or not, or svibe cannot tell.
+func (OpenCode) IntegrationInstalled(home string) bool {
+	if home == "" {
+		return true
+	}
+	_, err := os.Stat(InstalledPluginPath(home))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// pluginUsable reports whether a non-empty plugin file is installed, which is
+// what status calls installed.
+func pluginUsable(home string) bool {
+	info, err := os.Stat(InstalledPluginPath(home))
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+// RemoveIntegration implements Host: it deletes the installed svibe.js
+// plugin file and nothing else (D4).
+func (OpenCode) RemoveIntegration(home string) (string, bool, diag.Diagnostics) {
+	var d diag.Diagnostics
+	if home == "" {
+		d.Errorf("hostint.no-home", "", "cannot determine the home directory")
+		return "", false, d
+	}
+	path := InstalledPluginPath(home)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return path, false, d
+	}
+	if err == nil && info.IsDir() {
+		d.Errorf("hostint.remove", path,
+			"expected the svibe plugin file but found a directory; remove it by hand")
+		return path, false, d
+	}
+	if err == nil {
+		err = os.Remove(path)
+	}
+	if err != nil {
+		d.Errorf("hostint.remove", path, "cannot remove the OpenCode integration: %v", err)
+		return path, false, d
+	}
+	return path, true, d
+}
+
+// Deactivate implements Host by removing the snapshot from skills.paths.
+func (OpenCode) Deactivate(projectRoot string) (string, bool, diag.Diagnostics) {
+	cfgPath, _ := FindProjectConfig(projectRoot)
+	changed, d := UnregisterSnapshotPath(projectRoot)
+	return cfgPath, changed, d
+}
+
+// HasRegistration implements Host.
+func (OpenCode) HasRegistration(projectRoot string) bool {
+	return projectRoot != "" && snapshotRegistered(projectRoot)
+}
+
+// Register implements Host by listing the snapshot in skills.paths.
+func (OpenCode) Register(projectRoot string) (string, bool, diag.Diagnostics) {
+	changed, d := RegisterSnapshotPath(projectRoot)
+	cfgPath, _ := FindProjectConfig(projectRoot)
+	return cfgPath, changed, d
+}
+
+// Status implements Host.
+//
+// Integration presence is reported, not enforced: status is read-only, and a
+// missing integration is only fatal when sync tries to publish.
+func (OpenCode) Status(projectRoot, home string) Status {
+	var st Status
+
+	if home != "" {
+		st.IntegrationPath = InstalledPluginPath(home)
+		st.IntegrationInstalled = pluginUsable(home)
+		if !st.IntegrationInstalled {
+			st.Diagnostics.Warnf("status.integration-missing", st.IntegrationPath,
+				"the OpenCode integration is not installed, so capability warnings will "+
+					"not appear in the host; run \"svibe admin setup opencode\"")
+		}
+	}
+
+	if projectRoot != "" {
+		st.Registered = snapshotRegistered(projectRoot)
+		if !st.Registered {
+			st.Diagnostics.Warnf("status.not-registered", projectRoot,
+				"the project OpenCode config does not list %q in skills.paths, so the "+
+					"host will not load the synced snapshot; run \"svibe init\"",
+				paths.OpenCodeSkillsRelPath)
+		}
+		st.Diagnostics.Extend(CheckGlobalSkillsPathsShadowed(home, projectRoot))
+	}
+	return st
+}
+
+// HasLegacyEvidence reports whether a project shows an OpenCode integration
+// from before the harnesses: field existed (D1): its project config lists the
+// svibe snapshot in skills.paths, or a published OpenCode snapshot exists.
+//
+// A published snapshot exists when its swap unit exists, never merely its
+// root (R-11): a root holding only a lock file is not evidence.
+func HasLegacyEvidence(projectRoot string) bool {
+	if projectRoot == "" {
+		return false
+	}
+	if snapshotRegistered(projectRoot) {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(paths.OpenCodeSnapshotDir(projectRoot), sync.SkillsDirName))
+	return err == nil && info.IsDir()
+}
+
+// snapshotRegistered reports whether the project config lists the snapshot.
+func snapshotRegistered(projectRoot string) bool {
+	path, exists := FindProjectConfig(projectRoot)
+	if !exists {
+		return false
+	}
+	registered, err := HasSnapshotPath(path)
+	if err != nil {
+		return false
+	}
+	return registered
+}
 
 // ProjectConfigNames are the project config filenames OpenCode accepts, in
 // the order svibe prefers them.
@@ -237,6 +411,73 @@ func RegisterSnapshotPath(projectRoot string) (changed bool, d diag.Diagnostics)
 
 	if err := os.WriteFile(path, out, 0o644); err != nil {
 		d.Errorf("hostint.config.write", path, "cannot write project config: %v", err)
+		return false, d
+	}
+	return true, d
+}
+
+// UnregisterSnapshotPath removes the generated snapshot from the project
+// config's skills.paths: the inverse of RegisterSnapshotPath (D12).
+//
+// Every other entry and key is preserved. If removing the entry empties
+// skills.paths, the key is deleted rather than left as an empty array,
+// because the host replaces the array at this scope and an empty one would
+// hide the user's global entries; an emptied skills object is deleted too.
+// A config svibe cannot read or parse is left untouched and reported as a
+// warning with the manual step, since the harness is removed from the
+// manifest regardless. Nothing to remove is a no-op success.
+func UnregisterSnapshotPath(projectRoot string) (changed bool, d diag.Diagnostics) {
+	path, exists := FindProjectConfig(projectRoot)
+	want := paths.OpenCodeSkillsRelPath
+	if !exists {
+		return false, d
+	}
+
+	manual := fmt.Sprintf("remove %q from skills.paths in %s by hand", want, path)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		d.Warnf("hostint.config.unreadable", path, "cannot read project config: %v; %s", err, manual)
+		return false, d
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return false, d
+	}
+	cfg := map[string]any{}
+	if err := json.Unmarshal(stripJSONComments(raw), &cfg); err != nil {
+		d.Warnf("hostint.config.invalid", path,
+			"cannot parse project config as JSON: %v; %s", err, manual)
+		return false, d
+	}
+
+	skills, _ := cfg["skills"].(map[string]any)
+	list, _ := skills["paths"].([]any)
+	var kept []any
+	for _, item := range list {
+		if s, ok := item.(string); ok && s == want {
+			changed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !changed {
+		return false, d
+	}
+
+	if len(kept) > 0 {
+		skills["paths"] = kept
+	} else {
+		delete(skills, "paths")
+		if len(skills) == 0 {
+			delete(cfg, "skills")
+		}
+	}
+
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err == nil {
+		err = atomicfile.Write(path, append(out, '\n'))
+	}
+	if err != nil {
+		d.Warnf("hostint.config.write", path, "cannot update project config: %v; %s", err, manual)
 		return false, d
 	}
 	return true, d

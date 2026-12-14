@@ -75,6 +75,13 @@ func runResolve(e *Env, args []string) error {
 		return Failure
 	}
 
+	// Project commands need a configured harness (D1, H-08).
+	if _, hd := effectiveHarnesses(environment, harnessRequired); hd.HasErrors() {
+		d.Extend(hd)
+		out.Emit(false, d, nil)
+		return Failure
+	}
+
 	resolution, rd := resolve.Resolve(resolve.Input{
 		Packs:          environment.Packs,
 		ProjectRoot:    environment.ProjectRoot,
