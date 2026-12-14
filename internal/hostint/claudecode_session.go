@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/mwenkdev/structured-vibe/internal/atomicfile"
+	"github.com/mwenkdev/structured-vibe/internal/lock"
 )
 
 // Per-session hook state (multi-host spec D6). Each hook invocation is a
@@ -95,6 +97,54 @@ func (s SessionStore) Load(sessionID string) SessionState {
 		return SessionState{}
 	}
 	return st
+}
+
+// sessionLockName is the lock file Update takes. All sessions share it: it is
+// held only for a small read and write, and one file leaves nothing to prune.
+const sessionLockName = ".svibe-sessions.lock"
+
+// SessionLockWait bounds how long Update waits for that lock.
+var SessionLockWait = 500 * time.Millisecond
+
+// sessionLockPoll is how often Update retries while waiting.
+const sessionLockPoll = 2 * time.Millisecond
+
+// Update applies change to a session's current state and saves the result.
+// Hook processes overlap when the model loads several skills in one turn, so
+// the state is re-read under a lock rather than carried over from an earlier
+// Load. change returns false to leave the state as it is.
+//
+// When the lock cannot be taken in time, or at all, Update goes ahead without
+// it: the state is a cache, and a hook must not hold up the session. At worst
+// a concurrent change is lost and a warning repeats (D6).
+func (s SessionStore) Update(sessionID string, change func(*SessionState) bool) error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	lk := s.lock()
+	defer func() { _ = lk.Release() }()
+
+	st := s.Load(sessionID)
+	if !change(&st) {
+		return nil
+	}
+	return s.Save(sessionID, st)
+}
+
+// lock takes the store's lock, or returns nil when it stays held for
+// SessionLockWait or locking does not work here.
+func (s SessionStore) lock() *lock.Lock {
+	deadline := time.Now().Add(SessionLockWait)
+	for {
+		lk, err := lock.Acquire(filepath.Join(s.Dir, sessionLockName))
+		if err == nil {
+			return lk
+		}
+		if !errors.Is(err, lock.ErrHeld) || !time.Now().Before(deadline) {
+			return nil
+		}
+		time.Sleep(sessionLockPoll)
+	}
 }
 
 // Save writes a session's state through a temporary file and rename, then

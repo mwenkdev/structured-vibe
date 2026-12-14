@@ -85,14 +85,18 @@ func claudeCodeHook(e *Env) string {
 	if !ok {
 		return ""
 	}
-	state := store.Load(p.SessionID)
-
 	if isModel {
-		state.Model = model
-		_ = store.Save(p.SessionID, state)
+		_ = store.Update(p.SessionID, func(s *hostint.SessionState) bool {
+			s.Model = model
+			return true
+		})
 		return ""
 	}
 
+	// Finding the model can wait for the transcript, so this copy of the
+	// state may be out of date afterwards. It only decides what to advise on;
+	// recording the result re-reads it.
+	state := store.Load(p.SessionID)
 	key := hostint.SkillModel{Skill: skill, Model: p.CurrentModel(state.Model)}
 	if state.Has(key) {
 		return ""
@@ -107,9 +111,17 @@ func claudeCodeHook(e *Env) string {
 
 	// Non-warning results are cached too, as the OpenCode plugin does. A
 	// warning that cannot be recorded would repeat on every load, so it is
-	// dropped instead.
-	state.Handled = append(state.Handled, key)
-	if store.Save(p.SessionID, state) != nil || !advice.Warn {
+	// dropped instead. So is one that another hook recorded meanwhile.
+	recorded := false
+	err = store.Update(p.SessionID, func(s *hostint.SessionState) bool {
+		if s.Has(key) {
+			return false
+		}
+		s.Handled = append(s.Handled, key)
+		recorded = true
+		return true
+	})
+	if err != nil || !recorded || !advice.Warn {
 		return ""
 	}
 	return advice.Message

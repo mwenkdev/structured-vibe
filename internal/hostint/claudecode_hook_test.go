@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mwenkdev/structured-vibe/internal/lock"
 )
 
 // Hook payload parsing, model sources, and session state (multi-host spec D5,
@@ -368,6 +370,39 @@ func TestSessionStorePrunes(t *testing.T) {
 		if exists := err == nil; exists != want {
 			t.Errorf("%s exists = %v, want %v", filepath.Base(p), exists, want)
 		}
+	}
+}
+
+// TestSessionUpdateDoesNotWaitForever: a lock that stays held delays a hook
+// by a bounded time, and its change is still saved. The lock file is not a
+// session file, so pruning leaves it alone.
+func TestSessionUpdateDoesNotWaitForever(t *testing.T) {
+	s := SessionStore{Dir: t.TempDir()}
+	old := SessionLockWait
+	SessionLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { SessionLockWait = old })
+
+	lockPath := filepath.Join(s.Dir, sessionLockName)
+	held, err := lock.Acquire(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Release() }()
+	aged := time.Now().Add(-2 * SessionTTL)
+	if err := os.Chtimes(lockPath, aged, aged); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	err = s.Update("abc", func(st *SessionState) bool { st.Model = "m"; return true })
+	if took := time.Since(start); err != nil || took < SessionLockWait || took > 5*time.Second {
+		t.Errorf("err=%v after %v", err, took)
+	}
+	if got := s.Load("abc"); got.Model != "m" {
+		t.Errorf("state = %+v", got)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Errorf("pruning removed the lock file: %v", err)
 	}
 }
 

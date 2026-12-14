@@ -515,6 +515,11 @@ lives on disk:
 - Writes go through a temporary file and rename. Files older than 7 days are
   pruned opportunistically on write.
 - A missing or corrupt state file is treated as empty.
+- **Concurrent hooks (sv-bj8.16).** Hooks overlap when the model loads several
+  skills in one turn. Each change is applied to freshly read state under one
+  advisory lock file in the sessions directory. A hook waits at most 500 ms
+  for it and then proceeds without it. The transcript wait (D5.5) happens
+  outside the lock.
 
 `architecture.md` 2.4 and 20 limit persistent state. This spec amends both
 to state that ephemeral, deletable, per-session host integration state is

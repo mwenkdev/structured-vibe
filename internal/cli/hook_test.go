@@ -203,6 +203,93 @@ func TestHookWarnsOncePerSkillAndModel(t *testing.T) {
 	}
 }
 
+// start runs the hook on another goroutine, as a separate hook process would
+// overlap, and returns a function that waits for its output. The caller must
+// have set the config home already.
+func (h hookEnv) start(stdin, cwd string) (wait func() runOutput) {
+	var out, errw bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		e := &Env{
+			Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errw,
+			Cwd: cwd, Manifest: h.manifest, SessionDir: h.sessions,
+		}
+		done <- Run(e, []string{"hook", "claude-code"})
+	}()
+	return func() runOutput {
+		err := <-done
+		return runOutput{stdout: out.String(), stderr: errw.String(), err: err}
+	}
+}
+
+// TestHookParallelSkillLoads: the model can load several skills in one turn,
+// so their hooks overlap. Every (skill, model) key must survive, and a skill
+// loaded twice at once warns once (sv-bj8.16).
+func TestHookParallelSkillLoads(t *testing.T) {
+	h := newHookEnv(t, "[claude-code]")
+	t.Setenv(paths.ConfigHomeEnv, h.configHome)
+	store := hostint.SessionStore{Dir: h.sessions}
+	if err := store.Save("session-1", hostint.SessionState{Model: "claude-haiku-5-5"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Skills svibe does not know are handled, and so recorded, all the same.
+	skills := []string{"sv-plan", "sv-plan", "sv-review", "a", "b", "c", "d", "e"}
+	cwd := t.TempDir()
+	var waits []func() runOutput
+	for _, skill := range skills {
+		waits = append(waits, h.start(payload(t, "post_tool_use_skill.json", h.at(t, map[string]any{
+			"tool_input": map[string]any{"skill": "svibe:" + skill},
+		})), cwd))
+	}
+	planWarnings := 0
+	for i, wait := range waits {
+		if msg := warning(t, wait()); msg != "" && skills[i] == "sv-plan" {
+			planWarnings++
+		}
+	}
+	if planWarnings != 1 {
+		t.Errorf("sv-plan warned %d times, want 1", planWarnings)
+	}
+
+	state := store.Load("session-1")
+	for _, skill := range skills {
+		if !state.Has(hostint.SkillModel{Skill: skill, Model: "claude-haiku-5-5"}) {
+			t.Errorf("lost %s; state = %+v", skill, state)
+		}
+	}
+	if want := len(skills) - 1; len(state.Handled) != want || state.Model != "claude-haiku-5-5" {
+		t.Errorf("want %d keys and the model kept, got %+v", want, state)
+	}
+}
+
+// TestHookModelSwitchDuringSkillLoad: a model update that lands while a skill
+// hook waits for its transcript record is kept, and so is the skill's key.
+func TestHookModelSwitchDuringSkillLoad(t *testing.T) {
+	h := newHookEnv(t, "[claude-code]")
+	t.Setenv(paths.ConfigHomeEnv, h.configHome)
+	hostint.TranscriptWait = 300 * time.Millisecond // restored by newHookEnv
+	store := hostint.SessionStore{Dir: h.sessions}
+	if err := store.Save("session-1", hostint.SessionState{Model: "claude-haiku-5-5"}); err != nil {
+		t.Fatal(err)
+	}
+
+	cwd := t.TempDir()
+	load := h.start(payload(t, "post_tool_use_skill.json", h.at(t, nil)), cwd)
+	time.Sleep(100 * time.Millisecond)
+	warning(t, h.start(payload(t, "post_model_switch.json",
+		h.at(t, map[string]any{"to_model": "claude-opus-5-5"})), cwd)())
+	warning(t, load())
+
+	state := store.Load("session-1")
+	if state.Model != "claude-opus-5-5" {
+		t.Errorf("the model switch was lost: %+v", state)
+	}
+	if len(state.Handled) != 1 {
+		t.Errorf("want one handled key, got %+v", state)
+	}
+}
+
 // TestHookReevaluatesAfterSwitchToLowerTier: the switch matters even when the
 // new model is the one that warns.
 func TestHookReevaluatesAfterSwitchToLowerTier(t *testing.T) {
